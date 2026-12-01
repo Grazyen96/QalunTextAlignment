@@ -44,11 +44,7 @@ def test_the_border_is_visible(tokens) -> None:
 
 @pytest.mark.parametrize("tokens", THEMES, ids=IDS)
 def test_a_control_s_outline_reads_on_the_window_and_on_its_own_fill(tokens) -> None:
-    """WCAG 1.4.11: what can be pressed or typed in shows its edge at 3:1 or more.
-
-    A button fills with the palette's Button colour, a field with Base; both
-    sit on the window. The lighter border stays for dividers and cards.
-    """
+    """WCAG 1.4.11: what can be pressed or typed in shows its edge at 3:1 or more."""
     palette = theme.palette(tokens)
     fills = {
         "window": palette.color(QPalette.ColorRole.Window),
@@ -167,11 +163,7 @@ def test_a_checked_button_that_is_disabled_keeps_its_text_readable(tokens) -> No
 
 @pytest.mark.parametrize("tokens", THEMES, ids=IDS)
 def test_only_segments_are_filled_when_checked(tokens) -> None:
-    """A disclosure says open by its chevron; a checked swatch says chosen by its ring and name.
-
-    The chosen segment is tinted, outlined and lettered in the accent, not
-    filled with it: once Start is enabled it is the one solid accent mark.
-    """
+    """A disclosure says open by its chevron; a checked swatch says chosen by its ring and name."""
     sheet = theme.stylesheet(tokens)
     rule = _rule(sheet, 'QPushButton[segment="true"]:checked')
     assert rule["background"] != tokens.accent and rule["color"] == tokens.accent
@@ -615,8 +607,6 @@ def test_every_colour_added_since_phase_a_reads_on_its_surfaces(tokens) -> None:
 
 @pytest.mark.parametrize("tokens", THEMES, ids=IDS)
 def test_keyboard_focus_on_the_chosen_segment_changes_its_whole_face_by_3_to_1(tokens) -> None:
-    """A ring cannot do it: in the dark theme no colour stands 3:1 off both the tint and the
-    accent edge it would cover. So focus fills the segment with the accent, and its word turns."""
     sheet = theme.stylesheet(tokens)
     chosen = _rule(sheet, 'QPushButton[segment="true"]:checked')
     focused = _rule(sheet, 'QPushButton[segment="true"]:checked[kbdfocus="true"]')

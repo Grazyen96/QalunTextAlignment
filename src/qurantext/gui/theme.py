@@ -44,11 +44,8 @@ MODES = ("system", "light", "dark")
 
 SP_4, SP_8, SP_12, SP_16, SP_24, SP_32 = 4, 8, 12, 16, 24, 32
 
-#: How much accent the chosen segment's fill takes, and the primary waiting to be enabled.
-#: Keyboard focus fills the chosen segment with the accent itself: no one ring colour
-#: stands 3:1 off both the tint and the accent edge it would replace in the dark theme.
-CHOSEN_TINT = 0.12
-WAITING_TINT = 0.06
+CHOSEN_SEGMENT_TINT = 0.12
+WAITING_PRIMARY_TINT = 0.06
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,9 +57,7 @@ class Tokens:
     panel: str  # lists, tables, fields (QPalette.Base)
     raised: str  # cards and rows that sit on the window
     border: str  # dividers, cards, the list's frame
-    control: (
-        str  # the outline of what can be pressed or typed in: >= 3:1 on the window and its own fill
-    )
+    control: str  # outlines of buttons and fields: >= 3:1 on the window and their fill
     text: str
     secondary: str  # detail lines, placeholders, disabled text
     accent: str  # primary buttons, selection, links, focus
@@ -165,8 +160,8 @@ def stylesheet(tokens: Tokens) -> str:
     dark = t.name == "dark"
     hover_primary = _shifted(t.accent, dark=dark)
     fill = t.raised if dark else t.panel
-    chosen = mix(t.accent, fill, CHOSEN_TINT)
-    waiting = mix(t.accent, fill, WAITING_TINT)
+    chosen = mix(t.accent, fill, CHOSEN_SEGMENT_TINT)
+    waiting = mix(t.accent, fill, WAITING_PRIMARY_TINT)
     return f"""
 QPushButton, QToolButton {{
     border: 1px solid {t.control};
@@ -290,8 +285,7 @@ _FONT_ROLES = ("title", "section", "body", "secondary", "clock")
 def font(role: str) -> QFont:
     """The application font sized and weighted for *role*; KeyError for an unknown role.
 
-    ``secondary`` is the body font as it is: a detail line is told apart by
-    its colour, and a smaller size only made it harder to read.
+    ``secondary`` is the body font as it is.
     ``clock`` is the body font with tabular digits, so a running time does
     not jitter as the digits change (a Qt without ``QFont.setFeature``,
     before 6.7, gets the body font as it is).

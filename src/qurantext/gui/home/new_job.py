@@ -117,16 +117,7 @@ class JobSummary:
         return (first, t("home.summary.download", mb=self.download_mb))
 
 
-@dataclass(frozen=True, slots=True)
-class Failure:
-    """A job that stopped with an error: what it said, and the job itself, for Try again."""
-
-    details: str
-    spec: JobSpec
-
-
 def _audio_length(seconds: float) -> str:
-    """``42 min of audio``; ``1 h 12 min`` from an hour; a short clip says it is under a minute."""
     if seconds < 60:
         return t("home.summary.audio.short")
     minutes = round(seconds / 60)
@@ -165,7 +156,7 @@ class NewJobPanel(QWidget):
         self._probes = BackgroundJobs(self)
         self._restoring_range = False
         self._running = False
-        self._failure: Failure | None = None
+        self._failure: str | None = None
         self.setAcceptDrops(True)
 
         self.format_boxes: dict[str, QCheckBox] = {}
@@ -374,7 +365,6 @@ class NewJobPanel(QWidget):
         self._align_label_columns()
 
     def _build_failure_panel(self) -> None:
-        """What a failed job said, under the Start row, with the two ways on from it."""
         self.failure_panel = Card()
         body = self.failure_panel.body
         body.setContentsMargins(theme.SP_12, theme.SP_12, theme.SP_12, theme.SP_12)
@@ -422,20 +412,19 @@ class NewJobPanel(QWidget):
         self._show_failure_icon()
 
     @property
-    def failure(self) -> Failure | None:
-        """The failed job shown under Start, or None."""
+    def failure(self) -> str | None:
+        """What the failed job shown under Start said, or None."""
         return self._failure
 
-    def show_failure(self, failure: Failure | None) -> None:
-        """Show what *failure* said under Start until a job starts or the audio or mode changes."""
-        self._failure = failure
-        self.failure_details.setText(failure.details if failure is not None else "")
+    def show_failure(self, details: str | None) -> None:
+        """Show what a failed job said under Start until a job starts or the audio or mode changes."""
+        self._failure = details
+        self.failure_details.setText(details or "")
         self.log_failed_label.setVisible(False)
-        self.failure_panel.setVisible(failure is not None)
+        self.failure_panel.setVisible(details is not None)
 
     def _retry(self) -> None:
-        if self._failure is not None:
-            self.start_requested.emit(self._failure.spec)
+        self.start_requested.emit(self.spec())
 
     def _open_log_folder(self) -> None:
         folder = user_log_dir()
@@ -634,7 +623,7 @@ class NewJobPanel(QWidget):
             self._probes.start(
                 partial(_audio_seconds, path),
                 on_finished=self._on_duration,
-                on_failed=self._on_duration_failed,
+                on_failed=lambda _message: None,
             )
         self._audio = path
         self.drop_label.setToolTip(path_text(path))
@@ -646,9 +635,6 @@ class NewJobPanel(QWidget):
         if path == self._audio:
             self._duration = seconds
             self._refresh()
-
-    def _on_duration_failed(self, _message: str) -> None:
-        """A read that failed leaves the length out; nothing to tell the person."""
 
     def stop_probing(self) -> None:
         """Let go of a length still being read; for whoever is about to drop this panel."""
@@ -666,12 +652,10 @@ class NewJobPanel(QWidget):
         return super().eventFilter(watched, event)
 
     def _show_segment_icon(self, button: QPushButton) -> None:
-        """Checked, the icon is in the accent as its word; on the accent fill keyboard focus gives, on it."""
         on_role = "on_accent" if button.property(KBDFOCUS) else "accent"
         set_icon(button, self._segment_icons[button], size=16, on_role=on_role)
 
     def resizeEvent(self, event) -> None:  # noqa: N802, ANN001 — Qt's name
-        """Centre the column once the pane is wider than it may grow, in either direction."""
         side = max(0, (event.size().width() - _COLUMN_WIDTH) // 2)
         self._outer.setContentsMargins(side, 0, side, 0)
         super().resizeEvent(event)
@@ -795,8 +779,6 @@ class NewJobPanel(QWidget):
 
         Only for WhisperX: the engine is chosen in Settings, so the form only
         says it, adds that the token is missing when it is, and links there.
-        Once a file is chosen the summary above says it goes online, so the
-        note keeps only the token and the link.
         """
         if self._prefs.engine != "whisperx":
             self.engine_note.setVisible(False)
@@ -873,6 +855,7 @@ class NewJobPanel(QWidget):
         self.problem_label.setText(t(problem) if problem else "")
         self.problem_label.setVisible(problem is not None and not self._running)
         self.start_button.setEnabled(problem is None)
+        self.retry_button.setEnabled(problem is None)
         summary = self.summary()
         self.summary_label.setText("\n".join(summary.lines()) if summary else "")
         self.summary_label.setVisible(summary is not None)
@@ -894,7 +877,6 @@ class NewJobPanel(QWidget):
         )
 
     def _scope(self) -> str | None:
-        """The surah and ayat the job covers, in words; None for a lecture left to detect it."""
         if self.recitation_button.isChecked():
             surah = self.surah_box.currentData()
             if not surah:
@@ -967,12 +949,7 @@ class NewJobPanel(QWidget):
 
 
 class Stepper(QWidget):
-    """A spin box between a − and a + big enough to hit; its keys and wheel step it as before.
-
-    The spin box's own arrows were 14×9 px. The buttons take no focus: the
-    keyboard already steps the box itself, so Tab still goes from box to box.
-    The row mirrors under a right-to-left layout, − at the start of the line.
-    """
+    """A spin box between a − and a + big enough to hit; its keys and wheel step it as before."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1011,12 +988,7 @@ class Stepper(QWidget):
         self.plus_button.setEnabled(self.spin.value() < self.spin.maximum())
 
 
-def _audio_seconds(path: Path, **_: object) -> tuple[Path, float | None]:
-    """*path* and its length in seconds, or None when ffprobe is missing or cannot read it.
-
-    Runs on a worker thread; takes (and ignores) the ``progress=`` and
-    ``cancel=`` every background job is called with.
-    """
+def _audio_seconds(path: Path, *, progress=None, cancel=None) -> tuple[Path, float | None]:
     if not path.is_file():
         return path, None
     try:
@@ -1044,6 +1016,5 @@ def _file_filter(name: str, suffixes: list[str]) -> str:
 
 
 def _audio_files(urls) -> list[Path]:  # noqa: ANN001 - QUrls
-    """The local audio files among *urls*, in the order they were dropped."""
     paths = (Path(url.toLocalFile()) for url in urls if url.isLocalFile())
     return [path for path in paths if path.suffix.lower() in AUDIO_SUFFIXES]

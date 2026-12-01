@@ -1493,7 +1493,6 @@ def test_cancel_says_so_in_the_status_line_without_a_dialog(
 def test_a_failure_says_what_went_wrong_under_start(
     qt_app, home, reviews, tmp_path, monkeypatch
 ) -> None:
-    """In the window, not a box: a heading, the job's own words to copy, and two ways on."""
     from PySide6.QtCore import Qt
 
     from qurantext.gui import main_window as module
@@ -1520,29 +1519,41 @@ def test_a_failure_says_what_went_wrong_under_start(
     assert not panel.start_button.isHidden() and reviews == [] and _running_rows(home) == []
 
 
-def test_try_again_runs_the_same_job_and_the_panel_goes(
+def test_try_again_runs_the_form_as_it_stands_now_and_the_panel_goes(
     qt_app, home, reviews, tmp_path, monkeypatch
 ) -> None:
+    from qurantext.gui import main_window as module
+
     calls: list = []
-    failures = ["the recogniser is unreachable"]
 
-    def fail_once(progress, cancel):
-        if failures:
-            raise RuntimeError(failures.pop())
+    def fail(spec, *, progress=None, cancel=None, notices=None):
+        calls.append(spec)
+        raise RuntimeError("the recogniser is unreachable")
 
-    _fake_matching(monkeypatch, calls, before=fail_once)
+    def ended() -> None:
+        _spin_until(qt_app, lambda: home._cancel is None)
+        _spin_until(qt_app, lambda: home._jobs.active == 0)
+
+    monkeypatch.setattr(module, "run_matching", fail)
     home.show()
-    spec = _spec(tmp_path, output_dir=tmp_path / "jobs")
-    _run_start(qt_app, home, spec)
-    assert home.new_job.failure_panel.isVisible()
+    panel = home.new_job
+    audio = tmp_path / "a.mp3"
+    audio.touch()
+    panel.set_audio(audio)
+    assert panel.problem() is None
+    panel.start_button.click()
+    ended()
+    assert panel.failure_panel.isVisible()
 
-    home.new_job.retry_button.click()
-    assert home.new_job.failure_panel.isHidden(), "gone as soon as the job starts again"
-    _spin_until(qt_app, lambda: home._cancel is None)
-    _spin_until(qt_app, lambda: home._jobs.active == 0)
+    panel.to_spin.setValue(panel.from_spin.value())
+    assert panel.failure_panel.isVisible(), "a changed range keeps what the last job said"
+    changed = panel.spec()
+    panel.retry_button.click()
+    assert panel.failure_panel.isHidden(), "gone as soon as the job starts again"
+    ended()
 
-    assert calls == [spec, spec]
-    assert home.new_job.failure_panel.isHidden()
+    assert calls[1] == changed != calls[0], "what the form says now, not what failed"
+    _spin_until(qt_app, lambda: panel._probes.active == 0)
 
 
 def test_open_log_folder_under_a_failure_opens_the_logs(
@@ -4225,7 +4236,6 @@ def test_the_headings_share_a_baseline_and_the_list_starts_with_the_drop_zone(
 
 
 def test_the_panes_are_divided_by_a_plain_line(qt_app, home) -> None:
-    """Not Fusion's dotted grip beside the form's words: one 1 px line, full height."""
     from PySide6.QtGui import QColor
 
     from qurantext.gui import theme

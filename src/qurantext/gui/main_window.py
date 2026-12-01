@@ -36,7 +36,7 @@ from qurantext.gui import i18n
 from qurantext.gui.files import show_in_folder
 from qurantext.gui.home.header import HeaderBar
 from qurantext.gui.home.job_list import JobListPanel
-from qurantext.gui.home.new_job import Failure, NewJobPanel
+from qurantext.gui.home.new_job import NewJobPanel
 from qurantext.gui.home.settings_dialog import SettingsDialog
 from qurantext.gui.i18n import path_text, plain_title, t, tn
 from qurantext.gui.jobs import JobOutcome, JobSpec, match_path_for, run_matching, run_render
@@ -53,10 +53,8 @@ from qurantext.utils.progress import CancelToken, ProgressCallback, ProgressEven
 __all__ = ["GUIDE_URL", "MainWindow"]
 
 _JOB_LIST_WIDTH = 300
-#: The splitter's grab area, which is also the gap between the panes; its line is 1 px down the middle.
 _HANDLE_WIDTH = 25
 _WINDOW_SIZE = (1024, 680)
-#: Cancel asks first once a job has run this long: past it, stopping throws away real work.
 _CONFIRM_STOP_AFTER_S = 30
 _KNOWN_STAGES = frozenset(
     {
@@ -166,9 +164,11 @@ class MainWindow(QMainWindow):
 
         self.resize(*_WINDOW_SIZE)
         self._build()
-        # On the window, not the list: the list is rebuilt on a language switch.
         refresh = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
-        refresh.activated.connect(lambda: self.job_list.refresh())
+        refresh.activated.connect(self._refresh_jobs)
+
+    def _refresh_jobs(self) -> None:
+        self.job_list.refresh()
 
     def _build(self) -> None:
         self.job_list = JobListPanel(self._prefs)
@@ -373,7 +373,6 @@ class MainWindow(QMainWindow):
             self._answer(_Said("home.progress.stopping"))
 
     def _stop_confirmed(self) -> bool:
-        """Stop at once in the first half minute; after that, ask, keeping the job by default."""
         if self._started_at is None:
             return True
         ran = time.monotonic() - self._started_at
@@ -497,8 +496,7 @@ class MainWindow(QMainWindow):
             return
         self._ending = None
         self._list_a_half_done_job()
-        if self._running_spec is not None:
-            self.new_job.show_failure(Failure(message, self._running_spec))
+        self.new_job.show_failure(message)
 
     def _on_cancelled(self) -> None:
         self._remember_matched_output()
@@ -655,11 +653,6 @@ class MainWindow(QMainWindow):
 
 
 class _Divider(QSplitterHandle):
-    """A 1 px line down the middle of the grab area in the border colour, the accent under the pointer.
-
-    Fusion's dotted grip sat at mid-height beside the form's words and read as a stray mark.
-    """
-
     def __init__(self, orientation, parent) -> None:  # noqa: ANN001 - Qt types
         super().__init__(orientation, parent)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)

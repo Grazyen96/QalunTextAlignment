@@ -657,7 +657,6 @@ def test_the_header_and_the_form_column_mirror(qt_app, tmp_path, no_default_job_
 
 
 def test_the_ayah_steppers_mirror(qt_app, tmp_path, store) -> None:
-    """Under Arabic, − sits at the start of the line (the right) and + at its end."""
     from qurantext.gui.home.new_job import Stepper
     from tests.qt_helpers import spin
 

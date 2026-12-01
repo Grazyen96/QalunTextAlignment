@@ -169,7 +169,7 @@ another one, as it keeps the video's look. Progress and remaining time show as
 it runs, Cancel stops it, and a cancelled job leaves nothing behind; once a job
 has run for half a minute, Cancel first asks, and Escape keeps it going. A job
 that stops with an error says so under the button, with the error's own words
-to copy, Try again (the same job) and Open log folder; the note goes when a
+to copy, Try again (the form as it stands now) and Open log folder; the note goes when a
 new job starts or the recording or its kind changes. The first
 job transcribed on this computer downloads the speech model once (about
 110 MB), shown as its own stage. Matching done, the review opens automatically

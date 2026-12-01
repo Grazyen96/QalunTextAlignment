@@ -46,9 +46,9 @@ _INDICATOR_SIZES = (
 )
 #: Fusion's corner radius on its boxes and frames.
 _RADIUS = 2.0
-#: The keyboard-focus ring around an indicator, and the gap between it and the box.
-_RING = 2
-_RING_ROOM = _RING + 1
+_FOCUS_RING_PX = 2
+_FOCUS_RING_GAP_PX = 1
+_RING_ROOM = _FOCUS_RING_PX + _FOCUS_RING_GAP_PX
 
 
 class QalunStyle(QProxyStyle):
@@ -67,7 +67,6 @@ class QalunStyle(QProxyStyle):
             _frame(painter, option)
 
     def _draw_indicator(self, element, option, painter, widget) -> None:  # noqa: ANN001 - Qt types
-        """Fusion's box in the middle of its room, outlined; ringed while it has keyboard focus."""
         room = QRect(option.rect)
         option.rect = room.adjusted(_RING_ROOM, _RING_ROOM, -_RING_ROOM, -_RING_ROOM)
         try:
@@ -75,21 +74,14 @@ class QalunStyle(QProxyStyle):
             box = QRectF(option.rect)
         finally:
             option.rect = room
-        checkbox = element == QStyle.PrimitiveElement.PE_IndicatorCheckBox
         if _focused(option) and widget is not None and widget.property(KBDFOCUS):
             colour = option.palette.color(QPalette.ColorRole.Highlight)
-            half = _RING / 2
+            half = _FOCUS_RING_PX / 2
             ring = QRectF(room).adjusted(half, half, -half, -half)
-            _outline(painter, ring, colour, _RING, _RADIUS + _RING_ROOM if checkbox else None)
+            _outline(painter, element, ring, colour, _FOCUS_RING_PX, _RADIUS + _RING_ROOM)
         if not _keyboard_focused(option):
             colour = option.palette.color(QPalette.ColorRole.PlaceholderText)
-            _outline(
-                painter,
-                box.adjusted(0.5, 0.5, -0.5, -0.5),
-                colour,
-                1,
-                _RADIUS if checkbox else None,
-            )
+            _outline(painter, element, box.adjusted(0.5, 0.5, -0.5, -0.5), colour, 1, _RADIUS)
 
     def drawComplexControl(self, control, option, painter, widget=None) -> None:  # noqa: N802, ANN001 - Qt override
         super().drawComplexControl(control, option, painter, widget)
@@ -110,14 +102,13 @@ def _keyboard_focused(option) -> bool:  # noqa: ANN001 - a QStyleOption
 
 
 def _outline(
-    painter: QPainter, rect: QRectF, colour: QColor, width: int, radius: float | None
+    painter: QPainter, element, rect: QRectF, colour: QColor, width: int, radius: float
 ) -> None:
-    """A *width* px stroke along *rect*: a rounded box, or a circle when *radius* is None."""
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(QPen(colour, width))
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    if radius is not None:
+    if element == QStyle.PrimitiveElement.PE_IndicatorCheckBox:
         painter.drawRoundedRect(rect, radius, radius)
     else:
         painter.drawEllipse(rect)
@@ -125,7 +116,6 @@ def _outline(
 
 
 def _frame(painter: QPainter, option) -> None:  # noqa: ANN001 - a QStyleOption
-    """A 1 px frame along the control's rounded edge: the control token, or the border when disabled."""
     if option.state & QStyle.StateFlag.State_Enabled:
         colour = QColor(theme.current_tokens().control)
     else:

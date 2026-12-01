@@ -1,8 +1,6 @@
 """The home window's list of every job it knows about.
 
-Each row is one project file: its surah and ayat (or its file's name when it
-spans several surahs), what kind of job it is, and where it stands (ready to
-review, reviewed, rendered, changed since the last render, or damaged). "Remove from list" only hides a
+"Remove from list" only hides a
 job — see ``jobs/catalog.py`` — it never touches the file, so a mistaken
 removal costs nothing to undo (re-add the folder, or edit the prefs file).
 
@@ -59,13 +57,12 @@ from PySide6.QtWidgets import (
 
 from qurantext.config.paths import bundled_asset, user_cache_dir
 from qurantext.gui import theme
-from qurantext.gui.colors import warning_color
 from qurantext.gui.i18n import t, tn
 from qurantext.gui.icons import icon, set_icon
 from qurantext.gui.prefs import Prefs
 from qurantext.gui.review.background import BackgroundJobs
 from qurantext.gui.surahs import stored_surah_names
-from qurantext.gui.widgets import Card, SectionHeader, StatusChip
+from qurantext.gui.widgets import Card, SectionHeader, StatusChip, attention_icon
 from qurantext.jobs.catalog import (
     CHANGED_SINCE_RENDER,
     DAMAGED,
@@ -98,7 +95,6 @@ _CHIP_FOR_STATUS = {
 }
 _THUMB_PX = 48
 _THUMB_ICON_PX = 24
-#: How much accent the tile drawn without a picture takes over the list's background.
 _TILE_TINT = 0.14
 _WATCH_DEBOUNCE_MS = 500
 
@@ -133,7 +129,6 @@ class JobListPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        # The form's spacing: the list's top edge then lines up with its drop zone.
         layout.setSpacing(theme.SP_12)
 
         self.header = SectionHeader(t("home.jobs"))
@@ -261,7 +256,7 @@ class JobListPanel(QWidget):
             self.list.clear()
             self._running_item = None
             for entry in listing.entries:
-                self._add_entry(entry, listing.names)
+                self._add_entry(entry, listing.surah_names)
             if kept is not None:
                 self._make_current(kept.project, select=kept_selected)
         self._show_running_row()
@@ -290,14 +285,14 @@ class JobListPanel(QWidget):
     def _on_read_done(self, generation: int) -> None:
         self._pending.pop(generation, None)
 
-    def _add_entry(self, entry: JobEntry, names: dict[int, str]) -> None:
+    def _add_entry(self, entry: JobEntry, surah_names: dict[int, str]) -> None:
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, entry)
         folder = str(entry.project.parent)
         item.setToolTip(folder)
         if entry.status == DAMAGED and entry.error:
             item.setStatusTip(entry.error)
-        row = _JobRow(entry, names)
+        row = _JobRow(entry, surah_names)
         row.setToolTip(folder)
         item.setSizeHint(row.sizeHint())
         self.list.addItem(item)
@@ -407,7 +402,6 @@ class JobListPanel(QWidget):
             self.remove_from_list(entry.project)
 
     def _on_context_menu(self, pos: QPoint) -> None:
-        """A job's actions over its row, then Refresh; Refresh alone over empty space."""
         item = self.list.itemAt(pos)
         entry = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         menu = QMenu(self)
@@ -456,14 +450,13 @@ class _Listing:
 
     *entries* is None when the read failed, so the rows are left as they were.
     *folders* are the job folders the read found on disk, for the watcher;
-    None when it failed, so the watcher is left as it was. *names* are the
-    surahs' names from the Quran store, for the rows' titles.
+    None when it failed, so the watcher is left as it was.
     """
 
     generation: int
     entries: tuple[JobEntry, ...] | None
     folders: tuple[Path, ...] | None = None
-    names: dict[int, str] = field(default_factory=dict)
+    surah_names: dict[int, str] = field(default_factory=dict)
 
 
 class _Read(QObject):
@@ -527,14 +520,8 @@ _PALETTE_EVENTS = (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChan
 
 
 class _JobRow(QWidget):
-    """One job as a card: its picture, its title, a status chip, the detail line and the date.
-
-    The title is the surah and ayat when every card is in one surah, else the
-    file's name; with a surah for a title, the file's name goes to the detail line.
-    """
-
     def __init__(
-        self, entry: JobEntry, names: dict[int, str], parent: QWidget | None = None
+        self, entry: JobEntry, surah_names: dict[int, str], parent: QWidget | None = None
     ) -> None:
         super().__init__(parent)
         self._entry = entry
@@ -545,12 +532,12 @@ class _JobRow(QWidget):
         self.thumb_label = QLabel()
         self.thumb_label.setFixedSize(_THUMB_PX, _THUMB_PX)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setPixmap(_thumbnail_pixmap(entry, self.palette()))
+        self.thumb_label.setPixmap(_thumbnail_pixmap(entry, self.thumb_label))
         row.addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignTop)
 
         text = QVBoxLayout()
         text.setSpacing(theme.SP_4)
-        title = _title(entry, names)
+        title = _title(entry, surah_names)
         self._name = title or entry.name
         self.name_label = QLabel(self._name)
         self.name_label.setAlignment(_leading_edge(self))
@@ -602,11 +589,6 @@ class _JobRow(QWidget):
         self.name_label.setText(metrics.elidedText(self._name, Qt.TextElideMode.ElideMiddle, width))
 
     def _show_detail(self) -> None:
-        """The file's name shortened in the middle when the detail line it leads is too wide.
-
-        Shortened before it goes into the template, as the running row does:
-        an ellipsis cut through the line would cut its direction marks too.
-        """
         width = self.detail_label.contentsRect().width()
         if not self._titled or width <= 0:
             return
@@ -632,7 +614,7 @@ class _JobRow(QWidget):
         handled = super().event(event)
         if event.type() in _PALETTE_EVENTS:
             if self._entry.thumbnail is None:
-                self.thumb_label.setPixmap(_thumbnail_pixmap(self._entry, self.palette()))
+                self.thumb_label.setPixmap(_thumbnail_pixmap(self._entry, self.thumb_label))
             if self._warning or self._selected:
                 self._paint_labels()
         return handled
@@ -867,14 +849,9 @@ def _date_text(modified: float) -> str:
     return QLocale.c().toString(stamp.date(), "yyyy-MM-dd")
 
 
-def _thumbnail_pixmap(entry: JobEntry, palette: QPalette) -> QPixmap:
-    """The cached picture filling the tile; else an accent-tinted tile with the mode's icon.
-
-    The picture is the video's shape, portrait or landscape; it is scaled to
-    cover the square and its centre kept, where the card's text sits. Without
-    one, every tile would be the same square in the look's frame colour (nearly
-    always black), so it takes the theme's accent instead; a damaged job's
-    triangle is drawn in the amber that says it needs attention.
+def _thumbnail_pixmap(entry: JobEntry, label: QLabel) -> QPixmap:
+    """The picture is the video's shape, portrait or landscape; it is scaled to
+    cover the square and its centre kept, where the card's text sits.
     """
     if entry.thumbnail is not None:
         pixmap = QPixmap(str(entry.thumbnail))
@@ -894,15 +871,11 @@ def _thumbnail_pixmap(entry: JobEntry, palette: QPalette) -> QPixmap:
     tokens = theme.current_tokens()
     tile = QPixmap(_THUMB_PX, _THUMB_PX)
     tile.fill(QColor(theme.mix(tokens.accent, tokens.panel, _TILE_TINT)))
-    size = QSize(_THUMB_ICON_PX, _THUMB_ICON_PX)
     if entry.status == DAMAGED:
-        glyph = icon("triangle-alert").pixmap(size)
-        painter = QPainter(glyph)
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-        painter.fillRect(glyph.rect(), warning_color(palette))
-        painter.end()
+        glyph = attention_icon("triangle-alert", _THUMB_ICON_PX, label)
     else:
-        glyph = icon("book-open" if entry.mode == "lecture" else "mic", "accent").pixmap(size)
+        name = "book-open" if entry.mode == "lecture" else "mic"
+        glyph = icon(name, "accent").pixmap(QSize(_THUMB_ICON_PX, _THUMB_ICON_PX))
     painter = QPainter(tile)
     offset = (_THUMB_PX - _THUMB_ICON_PX) // 2
     painter.drawPixmap(offset, offset, glyph)
@@ -910,12 +883,11 @@ def _thumbnail_pixmap(entry: JobEntry, palette: QPalette) -> QPixmap:
     return tile
 
 
-def _title(entry: JobEntry, names: dict[int, str]) -> str | None:
-    """``الفرقان 7–11`` when every card is in one surah whose name is known, else None."""
+def _title(entry: JobEntry, surah_names: dict[int, str]) -> str | None:
     span = entry.surah
     if span is None or entry.status == DAMAGED:
         return None
-    name = names.get(span.num)
+    name = surah_names.get(span.num)
     if not name:
         return None
     ayat = str(span.first) if span.first == span.last else f"{span.first}–{span.last}"
@@ -927,10 +899,6 @@ def _mode_text(entry: JobEntry) -> str:
 
 
 def _detail_text(entry: JobEntry, *, titled: bool) -> str:
-    """The file's name and mode under a surah title, else mode and scope; nothing when damaged.
-
-    The status is the chip's; a damaged job's file says neither.
-    """
     if entry.status == DAMAGED:
         return ""
     mode_text = _mode_text(entry)

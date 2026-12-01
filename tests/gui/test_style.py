@@ -44,8 +44,6 @@ def _indicator_left(box) -> tuple[int, int]:
 
 
 def _column_has(widget, x: int, y: int, target: QColor, slack: int = 28, width: int = 6) -> bool:
-    """Whether *target* is drawn within *width* px of *x* on row *y*: the indicator's room
-    holds the focus ring's place around the box, so the box's own edge is a few px in."""
     image = widget.grab().toImage()
     return any(_near(image.pixelColor(x + dx, y), target, slack) for dx in range(width))
 
@@ -99,7 +97,6 @@ def test_a_disabled_checkbox_keeps_its_outline(qt_app) -> None:
 def test_an_unfocused_field_has_the_control_frame_and_a_focused_one_the_accent(
     qt_app, mode
 ) -> None:
-    """A field's edge is a control's outline (>= 3:1), not the divider's border."""
     tokens = theme.apply_theme(qt_app, mode)
     window = QWidget()
     column = QVBoxLayout(window)
@@ -177,11 +174,6 @@ def test_a_combo_focused_by_a_click_keeps_the_control_frame(qt_app, mode) -> Non
 @pytest.mark.parametrize("mode", ["light", "dark"])
 @pytest.mark.parametrize("kind", [QCheckBox, QRadioButton])
 def test_keyboard_focus_rings_an_indicator_outside_its_box(qt_app, mode, kind) -> None:
-    """Fusion's highlight on the box alone was too faint to find; a ring around it is not.
-
-    The ring is drawn in the room the style keeps around each indicator, so it
-    is never clipped at the widget's edge, and only for focus from the keyboard.
-    """
     tokens = theme.apply_theme(qt_app, mode)
     window = QWidget()
     column = QVBoxLayout(window)
@@ -209,9 +201,7 @@ def test_keyboard_focus_rings_an_indicator_outside_its_box(qt_app, mode, kind) -
 @pytest.mark.parametrize("mode", ["light", "dark"])
 @pytest.mark.parametrize("kind", [QCheckBox, QRadioButton])
 def test_the_ring_follows_focus_given_by_tab_order_not_only_a_key_press(qt_app, mode, kind) -> None:
-    """Focus moved along the tab order in code (a dialog opening on its first box) is keyboard focus.
-
-    Qt marks the window for keyboard focus only when a key goes through the
+    """Qt marks the window for keyboard focus only when a key goes through the
     application, so the ring keys off the focus marker instead.
     """
     tokens = theme.apply_theme(qt_app, mode)

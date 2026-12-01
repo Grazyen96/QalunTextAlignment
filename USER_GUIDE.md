@@ -105,7 +105,7 @@ stops, so a stray click does not throw the work away: **Keep going** is the
 default.
 
 If the job stops with an error, a note under the button says what went wrong.
-Press **Try again** to run the same job once more, or **Open log folder** to
+Press **Try again** to run it again with the settings now in the form, or **Open log folder** to
 find the log to send to whoever helps you.
 
 ### Step 2: Check the result

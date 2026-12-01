@@ -148,7 +148,12 @@ def no_basmala(monkeypatch):
 
 
 @pytest.fixture()
-def no_default_job_dirs(monkeypatch, tmp_path_factory):
+def rows_titled_by_file(monkeypatch):
+    monkeypatch.setattr("qurantext.gui.home.job_list.stored_surah_names", lambda: {})
+
+
+@pytest.fixture()
+def no_default_job_dirs(monkeypatch, tmp_path_factory, rows_titled_by_file):
     """Keep the job list away from the checkout's real ``output/`` folders.
 
     ``JobListPanel`` (and so ``MainWindow``) scans ``catalog.default_job_dirs()``
@@ -158,13 +163,10 @@ def no_default_job_dirs(monkeypatch, tmp_path_factory):
 
     The list's reads also make each job's thumbnail under the user's cache
     directory; they go to a throwaway folder here, not the person's own cache.
-    Nor do they read the surahs' names from the checkout's Quran store: a row
-    is titled by its file unless a test gives it the names.
     """
     from qurantext.jobs import catalog
 
     monkeypatch.setattr(catalog, "default_job_dirs", lambda: [])
-    monkeypatch.setattr("qurantext.gui.home.job_list.stored_surah_names", lambda: {})
     cache = tmp_path_factory.getbasetemp() / "user-cache"
     monkeypatch.setattr("qurantext.gui.home.job_list.user_cache_dir", lambda: cache)
 

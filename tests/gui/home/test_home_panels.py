@@ -212,11 +212,7 @@ def test_double_clicking_a_damaged_row_emits_its_error(qt_app, prefs) -> None:
 
 
 def test_a_row_that_needs_attention_gets_an_amber_chip_with_an_icon(qt_app, prefs) -> None:
-    """Colour alone is not enough: the status chip carries an icon too.
-
-    A job waiting for its review is the normal next step, not a problem: its
-    chip is the accent's, with a pencil; amber is kept for what went wrong.
-    """
+    """Colour alone is not enough: the status chip carries an icon too."""
     jobs_dir = prefs.job_dirs[0]
     _save(jobs_dir, "pending")
     reviewed = Project(audio=jobs_dir / "calm.m4a", mode="recitation", cards=[_card()])
@@ -261,7 +257,6 @@ def _two_jobs(prefs):
 
 
 def _two_amber_jobs(prefs):
-    """Two rows whose chips say they need attention (their files cannot be read)."""
     for name in ("first", "second"):
         (prefs.job_dirs[0] / f"{name}.qalun.json").write_text("{not json", encoding="utf-8")
 
@@ -1362,7 +1357,6 @@ def test_the_home_panels_wear_the_presentation_layer(
 
 
 def test_the_chosen_mode_is_tinted_and_its_icon_reads_in_the_accent(qt_app, prefs, store) -> None:
-    """The mode toggle is a segment: checked, its icon's On pixmap is drawn in the accent, as its word."""
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QIcon
 
@@ -1395,7 +1389,6 @@ def test_the_chosen_mode_is_tinted_and_its_icon_reads_in_the_accent(qt_app, pref
 def test_keyboard_focus_turns_the_chosen_modes_icon_with_its_word(
     qt_app, prefs, store, mode
 ) -> None:
-    """Focused from the keyboard the chosen segment is filled with the accent: its icon goes to on_accent."""
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QIcon
 
@@ -1686,7 +1679,6 @@ def test_a_mode_card_chooses_on_release_and_describes_itself(qt_app) -> None:
 
 
 def _inks(image):
-    """The tile's colour (a corner) and every colour drawn over its middle."""
     tile = image.pixelColor(0, 0)
     middle = [image.pixelColor(x, y) for x in range(12, 36) for y in range(12, 36)]
     return tile, [colour for colour in middle if colour != tile]
@@ -1698,8 +1690,8 @@ def _distance(a, b) -> int:
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
 def test_a_job_without_a_picture_gets_an_accent_tile_with_its_mode(qt_app, mode) -> None:
-    """Not the look's frame colour, black for nearly every job: one black square per row told nothing."""
     from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QLabel
 
     from qurantext.gui import theme
     from qurantext.gui.home.job_list import _thumbnail_pixmap
@@ -1708,7 +1700,7 @@ def test_a_job_without_a_picture_gets_an_accent_tile_with_its_mode(qt_app, mode)
 
     tokens = theme.apply_theme(qt_app, mode)
     entry = JobEntry(Path("a.qalun.json"), "a", "lecture", NEEDS_REVIEW, 0.0)
-    tile, inks = _inks(_thumbnail_pixmap(entry, qt_app.palette()).toImage())
+    tile, inks = _inks(_thumbnail_pixmap(entry, QLabel()).toImage())
     assert tile != QColor(tokens.panel) and tile != QColor("#000000")
     assert tile.blue() > tile.red() if mode == "light" else tile.blue() >= tile.red()
     accent = QColor(tokens.accent)
@@ -1718,13 +1710,15 @@ def test_a_job_without_a_picture_gets_an_accent_tile_with_its_mode(qt_app, mode)
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
 def test_a_damaged_job_s_tile_keeps_its_triangle_in_amber(qt_app, mode) -> None:
+    from PySide6.QtWidgets import QLabel
+
     from qurantext.gui import theme
     from qurantext.gui.home.job_list import _thumbnail_pixmap
     from qurantext.jobs.catalog import DAMAGED, JobEntry
 
     theme.apply_theme(qt_app, mode)
     entry = JobEntry(Path("a.qalun.json"), "a", "", DAMAGED, 0.0)
-    _tile, inks = _inks(_thumbnail_pixmap(entry, qt_app.palette()).toImage())
+    _tile, inks = _inks(_thumbnail_pixmap(entry, QLabel()).toImage())
     amber = warning_color(qt_app.palette())
     assert min(_distance(ink, amber) for ink in inks) <= 12
 
@@ -1905,7 +1899,6 @@ def test_the_watcher_refreshes_once_for_a_burst_of_changes(
 def test_a_job_in_one_surah_is_titled_by_it_and_its_file_goes_to_the_detail(
     qt_app, prefs, monkeypatch
 ) -> None:
-    """The bold line says what the job is (الفرقان 7–11), not the recording's file name."""
     jobs_dir = prefs.job_dirs[0]
     _save(jobs_dir, "khutbah", cards=[_card(25, 7, 8), _card(25, 9, 11)])
     _save(jobs_dir, "mixed", cards=[_card(25, 7, 8), _card(26, 1, 3)])
@@ -2051,7 +2044,6 @@ def test_the_summary_waits_for_a_file_then_says_what_start_will_do(
 def test_the_summary_leaves_out_what_it_cannot_know(
     qt_app, prefs, store, monkeypatch, tmp_path
 ) -> None:
-    """No ffprobe, or a file it cannot read: no length, and never a guessed time."""
     audio = tmp_path / "unreadable.mp3"
     audio.write_bytes(b"x")
     panel = _summary_panel(prefs, store, monkeypatch, seconds=None, installed=True)
@@ -2068,7 +2060,6 @@ def test_the_summary_leaves_out_what_it_cannot_know(
 def test_the_summary_says_an_online_job_uploads_the_recording_once(
     qt_app, prefs, store, monkeypatch, tmp_path
 ) -> None:
-    """The WhisperX note's sentence moves into the summary; the note keeps only the link."""
     prefs.engine = "whisperx"
     audio = tmp_path / "online.mp3"
     audio.write_bytes(b"x")
@@ -2130,7 +2121,6 @@ def test_the_summary_reads_in_arabic(qt_app) -> None:
 
 
 def test_the_ayah_steppers_are_big_enough_to_hit_and_still_clamp(qt_app, prefs, store) -> None:
-    """The spin boxes' 14×9 px arrows gave way to − and + of 28 px either side."""
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QAbstractSpinBox
 
@@ -2233,3 +2223,17 @@ def test_refresh_is_in_the_menu_even_over_empty_space(qt_app, prefs, monkeypatch
     finally:
         panel.stop_reading()
         panel.close()
+
+
+def test_try_again_waits_for_whatever_start_waits_for(qt_app, prefs, store, tmp_path) -> None:
+    panel = _panel(prefs, store)
+    panel.show()
+    panel.show_failure("the recogniser is unreachable")
+    assert not panel.start_button.isEnabled() and not panel.retry_button.isEnabled()
+
+    audio = tmp_path / "a.mp3"
+    audio.touch()
+    panel.set_audio(audio)
+    panel.show_failure("the recogniser is unreachable")
+    assert panel.start_button.isEnabled() and panel.retry_button.isEnabled()
+    panel.stop_probing()
