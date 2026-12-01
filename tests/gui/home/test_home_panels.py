@@ -2085,3 +2085,60 @@ def test_the_summary_reads_in_arabic(qt_app) -> None:
     assert JobSummary("lecture", None, None, "whisperx", None).lines() == (
         f"{t('home.mode.lecture')} · {t('home.summary.whisperx')}",
     )
+
+
+def test_the_ayah_steppers_are_big_enough_to_hit_and_still_clamp(qt_app, prefs, store) -> None:
+    """The spin boxes' 14×9 px arrows gave way to − and + of 28 px either side."""
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractSpinBox
+
+    panel = _panel(prefs, store)
+    try:
+        panel.recitation_button.setChecked(True)
+        panel.show()
+        _select_surah(panel, 1)
+        spin(0)
+        for stepper in (panel.from_stepper, panel.to_stepper):
+            assert stepper.spin.buttonSymbols() == QAbstractSpinBox.ButtonSymbols.NoButtons
+            for button in (stepper.minus_button, stepper.plus_button):
+                assert button.width() >= 28 and button.height() >= 28
+                assert button.focusPolicy() == Qt.FocusPolicy.NoFocus
+            assert stepper.minus_button.property("qalun.icon")[0] == "minus"
+            assert stepper.plus_button.property("qalun.icon")[0] == "plus"
+            assert stepper.minus_button.accessibleName() == t("home.range.previous")
+        assert panel.range_from_label.buddy() is panel.from_spin
+        assert panel.range_to_label.buddy() is panel.to_spin
+
+        assert (panel.from_spin.value(), panel.to_spin.value()) == (1, 7)
+        assert not panel.from_stepper.minus_button.isEnabled(), "already the first ayah"
+        assert not panel.to_stepper.plus_button.isEnabled(), "already the last ayah"
+        panel.from_stepper.plus_button.click()
+        assert panel.from_spin.value() == 2 and panel.from_stepper.minus_button.isEnabled()
+        panel.to_spin.setValue(3)
+        panel.from_spin.setValue(5)
+        assert panel.to_spin.value() == 5, "the last ayah follows the first, as before"
+        panel.to_stepper.minus_button.click()
+        assert panel.to_spin.value() == 5, "nor can it step below it"
+        QTest.keyClick(panel.from_spin, Qt.Key.Key_Up)
+        assert panel.from_spin.value() == 6, "the arrow keys still step the box"
+    finally:
+        panel.deleteLater()
+
+
+def test_the_steppers_lock_while_a_job_runs(qt_app, prefs, store) -> None:
+    panel = _panel(prefs, store)
+    try:
+        _select_surah(panel, 2)
+        panel.set_running(True)
+        assert not panel.from_stepper.plus_button.isEnabled()
+        assert not panel.from_spin.isEnabled()
+    finally:
+        panel.deleteLater()
+
+
+def test_the_job_list_is_named_for_a_screen_reader(qt_app, prefs) -> None:
+    panel = _listed(prefs)
+    try:
+        assert panel.list.accessibleName() == t("home.jobs")
+    finally:
+        panel.stop_reading()

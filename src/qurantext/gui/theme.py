@@ -53,7 +53,10 @@ class Tokens:
     window: str  # the window background
     panel: str  # lists, tables, fields (QPalette.Base)
     raised: str  # cards and rows that sit on the window
-    border: str
+    border: str  # dividers, cards, the list's frame
+    control: (
+        str  # the outline of what can be pressed or typed in: >= 3:1 on the window and its own fill
+    )
     text: str
     secondary: str  # detail lines, placeholders, disabled text
     accent: str  # primary buttons, selection, links, focus
@@ -67,6 +70,7 @@ LIGHT = Tokens(
     panel="#FFFFFF",
     raised="#FFFFFF",
     border="#C9C5BC",
+    control="#857F76",
     text="#1C1B1A",
     secondary="#5F5B55",
     accent="#2F5D8A",
@@ -80,6 +84,7 @@ DARK = Tokens(
     panel="#262523",
     raised="#2E2C29",
     border="#47443F",
+    control="#807A72",
     text="#ECE9E3",
     secondary="#A8A49C",
     accent="#7FB0E6",
@@ -155,7 +160,7 @@ def stylesheet(tokens: Tokens) -> str:
     hover_primary = _shifted(t.accent, dark=dark)
     return f"""
 QPushButton, QToolButton {{
-    border: 1px solid {t.border};
+    border: 1px solid {t.control};
     border-radius: 6px;
     padding: 5px 10px;
     background: palette(button);
@@ -188,6 +193,7 @@ QPushButton[segment="true"]:checked:disabled, QToolButton[swatch="true"]:checked
 }}
 QPushButton[kbdfocus="true"], QToolButton[kbdfocus="true"] {{ outline: none; border: 2px solid {t.accent}; padding: 4px 9px; }}
 QToolButton[autoRaise="true"][kbdfocus="true"] {{ padding: 1px 3px; }}
+QToolButton[step="true"] {{ padding: 0; }}
 QPushButton[primary="true"] {{
     background: {t.accent};
     color: {t.on_accent};
@@ -248,6 +254,7 @@ QListWidget, QTableWidget, QScrollArea {{
     border-radius: 8px;
     background: {t.panel};
 }}
+QListWidget[kbdfocus="true"] {{ border: 2px solid {t.accent}; }}
 QScrollArea[frameShape="0"] {{ border: none; border-radius: 0; background: transparent; }}
 QHeaderView::section {{
     background: {t.window};
@@ -268,6 +275,8 @@ _FONT_ROLES = ("title", "section", "body", "secondary", "clock")
 def font(role: str) -> QFont:
     """The application font sized and weighted for *role*; KeyError for an unknown role.
 
+    ``secondary`` is the body font as it is: a detail line is told apart by
+    its colour, and a smaller size only made it harder to read.
     ``clock`` is the body font with tabular digits, so a running time does
     not jitter as the digits change (a Qt without ``QFont.setFeature``,
     before 6.7, gets the body font as it is).
@@ -284,8 +293,6 @@ def font(role: str) -> QFont:
     elif role == "section":
         base.setPointSizeF(size * 1.2)
         base.setWeight(QFont.Weight.DemiBold)
-    elif role == "secondary":
-        base.setPointSizeF(max(size - 1.0, 7.0))
     elif role == "clock" and hasattr(QFont, "setFeature") and hasattr(QFont, "Tag"):
         base.setFeature(QFont.Tag("tnum"), 1)
     return base

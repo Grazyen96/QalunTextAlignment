@@ -21,6 +21,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPalette
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -71,6 +72,7 @@ _SUBTITLE_KEYS = {
     "both": "home.subtitles.both",
 }
 _DROP_ZONE_HEIGHT = 112
+_STEP_BUTTON_PX = 28
 _COLUMN_WIDTH = 560
 _DROP_ICON_SIZE = 24
 
@@ -237,10 +239,10 @@ class NewJobPanel(QWidget):
 
         range_row = QHBoxLayout()
         range_row.setContentsMargins(0, 0, 0, 0)
-        self.from_spin = QSpinBox()
-        self.from_spin.setMinimum(1)
-        self.to_spin = QSpinBox()
-        self.to_spin.setMinimum(1)
+        self.from_stepper = Stepper()
+        self.to_stepper = Stepper()
+        self.from_spin = self.from_stepper.spin
+        self.to_spin = self.to_stepper.spin
         self.from_spin.valueChanged.connect(self._range_changed)
         self.to_spin.valueChanged.connect(self._range_changed)
         self.range_from_label = QLabel(t("home.range_from"))
@@ -248,9 +250,10 @@ class NewJobPanel(QWidget):
         self.range_to_label = QLabel(t("home.range_to"))
         self.range_to_label.setBuddy(self.to_spin)
         range_row.addWidget(self.range_from_label)
-        range_row.addWidget(self.from_spin)
+        range_row.addWidget(self.from_stepper)
+        range_row.addSpacing(theme.SP_8)
         range_row.addWidget(self.range_to_label)
-        range_row.addWidget(self.to_spin)
+        range_row.addWidget(self.to_stepper)
         range_row.addStretch(1)
         self.range_widget = QWidget()
         self.range_widget.setLayout(range_row)
@@ -624,6 +627,8 @@ class NewJobPanel(QWidget):
             spin.setMaximum(count)
         self.from_spin.setValue(1)
         self.to_spin.setValue(count)
+        for stepper in (self.from_stepper, self.to_stepper):
+            stepper.sync()
         self._remember_range()
         self._refresh()
 
@@ -842,6 +847,51 @@ class NewJobPanel(QWidget):
         """
         self.status_label.setText(text)
         self.status_label.setVisible(bool(text))
+
+
+class Stepper(QWidget):
+    """A spin box between a − and a + big enough to hit; its keys and wheel step it as before.
+
+    The spin box's own arrows were 14×9 px. The buttons take no focus: the
+    keyboard already steps the box itself, so Tab still goes from box to box.
+    The row mirrors under a right-to-left layout, − at the start of the line.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(theme.SP_4)
+        self.spin = QSpinBox()
+        self.spin.setMinimum(1)
+        self.spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.spin.setMinimumHeight(_STEP_BUTTON_PX)
+        self.minus_button = self._button("minus", t("home.range.previous"), self.spin.stepDown)
+        self.plus_button = self._button("plus", t("home.range.next"), self.spin.stepUp)
+        row.addWidget(self.minus_button)
+        row.addWidget(self.spin)
+        row.addWidget(self.plus_button)
+        self.spin.valueChanged.connect(self.sync)
+        self.sync()
+
+    @staticmethod
+    def _button(icon_name: str, tip: str, step) -> QToolButton:  # noqa: ANN001 - a bound method
+        button = QToolButton()
+        button.setProperty("step", True)
+        button.setFixedSize(_STEP_BUTTON_PX, _STEP_BUTTON_PX)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setAutoRepeat(True)
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        set_icon(button, icon_name, size=20)
+        button.clicked.connect(step)
+        return button
+
+    def sync(self) -> None:
+        """Offer − and + only while the box can still step that way (its range may have changed)."""
+        self.minus_button.setEnabled(self.spin.value() > self.spin.minimum())
+        self.plus_button.setEnabled(self.spin.value() < self.spin.maximum())
 
 
 def _audio_seconds(path: Path, **_: object) -> tuple[Path, float | None]:

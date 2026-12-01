@@ -656,6 +656,21 @@ def test_the_header_and_the_form_column_mirror(qt_app, tmp_path, no_default_job_
     main.deleteLater()
 
 
+def test_the_ayah_steppers_mirror(qt_app, tmp_path, store) -> None:
+    """Under Arabic, − sits at the start of the line (the right) and + at its end."""
+    from qurantext.gui.home.new_job import Stepper
+    from tests.qt_helpers import spin
+
+    stepper = Stepper()
+    try:
+        stepper.show()
+        spin(0)
+        assert stepper.layoutDirection() == RTL
+        assert stepper.minus_button.x() > stepper.spin.x() > stepper.plus_button.x()
+    finally:
+        stepper.deleteLater()
+
+
 def test_the_empty_state_cards_mirror(qt_app, tmp_path, no_default_job_dirs) -> None:
     """The kind's icon at the right of each card, its words to its left."""
     from tests.qt_helpers import spin

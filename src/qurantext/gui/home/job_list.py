@@ -142,6 +142,7 @@ class JobListPanel(QWidget):
         layout.addWidget(self.header)
 
         self.list = QListWidget()
+        self.list.setAccessibleName(t("home.jobs"))
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
