@@ -82,7 +82,7 @@ def test_rows_appear_newest_first_with_status(qt_app, prefs) -> None:
     assert names == ["reviewed", "older"]
 
     older = panel.list.itemWidget(panel.list.item(1))
-    assert older.chip.text_label.text() == t("home.status.needs_review")
+    assert older.chip.text_label.text() == t("home.status.ready_to_review")
     assert t("home.mode.recitation") in older.detail_label.text()
     assert "25:7" in older.detail_label.text()
 
@@ -212,7 +212,11 @@ def test_double_clicking_a_damaged_row_emits_its_error(qt_app, prefs) -> None:
 
 
 def test_a_row_that_needs_attention_gets_an_amber_chip_with_an_icon(qt_app, prefs) -> None:
-    """Colour alone is not enough: the status chip carries an icon too."""
+    """Colour alone is not enough: the status chip carries an icon too.
+
+    A job waiting for its review is the normal next step, not a problem: its
+    chip is the accent's, with a pencil; amber is kept for what went wrong.
+    """
     jobs_dir = prefs.job_dirs[0]
     _save(jobs_dir, "pending")
     reviewed = Project(audio=jobs_dir / "calm.m4a", mode="recitation", cards=[_card()])
@@ -230,8 +234,11 @@ def test_a_row_that_needs_attention_gets_an_amber_chip_with_an_icon(qt_app, pref
 
     pending = rows["pending"]
     word = pending.text_label
-    assert word.palette().color(word.foregroundRole()) == warning_color(pending.palette())
-    assert pending.property("kind") == "attention" and not pending.icon_label.isHidden()
+    assert word.text() == t("home.status.ready_to_review")
+    assert word.palette().color(word.foregroundRole()) != warning_color(pending.palette())
+    assert pending.property("kind") == "accent" and not pending.icon_label.isHidden()
+    broken = rows["broken"].text_label
+    assert broken.palette().color(broken.foregroundRole()) == warning_color(broken.palette())
     assert rows["broken"].property("kind") == "attention"
     assert not rows["broken"].icon_label.isHidden()
 
@@ -251,6 +258,12 @@ def _two_jobs(prefs):
             Project(audio=folder / f"{name}.mp3", cards=[_card()], matches=matches),
             folder / f"{name}_recitation.qalun.json",
         )
+
+
+def _two_amber_jobs(prefs):
+    """Two rows whose chips say they need attention (their files cannot be read)."""
+    for name in ("first", "second"):
+        (prefs.job_dirs[0] / f"{name}.qalun.json").write_text("{not json", encoding="utf-8")
 
 
 def test_the_action_buttons_wait_for_a_current_row(qt_app, prefs) -> None:
@@ -310,7 +323,7 @@ def test_a_row_built_on_a_dark_palette_gets_the_dark_amber(qt_app, prefs) -> Non
 
     from qurantext.gui import colors
 
-    _two_jobs(prefs)
+    _two_amber_jobs(prefs)
     dark = QPalette()
     dark.setColor(QPalette.ColorRole.Window, QColor(53, 53, 53))
     dark.setColor(QPalette.ColorRole.Base, QColor(35, 35, 35))
@@ -332,7 +345,7 @@ def test_rows_on_screen_take_the_new_amber_when_the_theme_switches(qt_app, prefs
 
     from qurantext.gui import colors, theme
 
-    _two_jobs(prefs)
+    _two_amber_jobs(prefs)
     theme.apply_theme(qt_app, "light")
     panel = _listed(prefs)
     try:
@@ -380,7 +393,7 @@ def test_with_no_jobs_the_header_stays_at_the_top(qt_app, prefs, language) -> No
 def test_a_selected_row_draws_its_lines_in_the_highlighted_text(qt_app, prefs) -> None:
     from PySide6.QtGui import QPalette
 
-    _two_jobs(prefs)
+    _two_amber_jobs(prefs)
     panel = _listed(prefs)
     panel.show()
     row = panel.list.itemWidget(panel.list.item(0))
@@ -1324,7 +1337,7 @@ def test_the_home_panels_wear_the_presentation_layer(
         assert jobs.title_label.font().pointSizeF() == theme.font("section").pointSizeF()
         for button, name in (
             (jobs.refresh_button, "refresh-cw"),
-            (jobs.open_button, "folder-open"),
+            (jobs.open_button, "pencil"),
             (jobs.reveal_button, "folder"),
             (jobs.remove_button, "x"),
         ):
@@ -1551,8 +1564,8 @@ def test_rows_are_cards_with_a_chip_a_date_and_a_tile(
     panel = JobListPanel(prefs)
     try:
         (row,) = _listed_rows(panel)
-        assert row.chip.text_label.text() == t("home.status.needs_review")
-        assert row.chip.property("kind") == "attention"
+        assert row.chip.text_label.text() == t("home.status.ready_to_review")
+        assert row.chip.property("kind") == "accent"
         assert row.detail_label.text() == t(
             "home.detail", mode=t("home.mode.recitation"), scope="25:7"
         )
@@ -1630,27 +1643,48 @@ def test_a_mode_card_chooses_on_release_and_describes_itself(qt_app) -> None:
         state.deleteLater()
 
 
+def _inks(image):
+    """The tile's colour (a corner) and every colour drawn over its middle."""
+    tile = image.pixelColor(0, 0)
+    middle = [image.pixelColor(x, y) for x in range(12, 36) for y in range(12, 36)]
+    return tile, [colour for colour in middle if colour != tile]
+
+
+def _distance(a, b) -> int:
+    return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue())
+
+
 @pytest.mark.parametrize("mode", ["light", "dark"])
-@pytest.mark.parametrize("background", [(222, 222, 222), (20, 24, 30)])
-def test_the_fallback_tile_s_glyph_reads_on_the_tile_in_either_theme(
-    qt_app, mode, background
-) -> None:
-    """Review M6: the glyph is chosen for the tile, not the theme."""
+def test_a_job_without_a_picture_gets_an_accent_tile_with_its_mode(qt_app, mode) -> None:
+    """Not the look's frame colour, black for nearly every job: one black square per row told nothing."""
+    from PySide6.QtGui import QColor
+
     from qurantext.gui import theme
     from qurantext.gui.home.job_list import _thumbnail_pixmap
     from qurantext.jobs.catalog import NEEDS_REVIEW, JobEntry
+    from tests.gui.test_colors import contrast
+
+    tokens = theme.apply_theme(qt_app, mode)
+    entry = JobEntry(Path("a.qalun.json"), "a", "lecture", NEEDS_REVIEW, 0.0)
+    tile, inks = _inks(_thumbnail_pixmap(entry, qt_app.palette()).toImage())
+    assert tile != QColor(tokens.panel) and tile != QColor("#000000")
+    assert tile.blue() > tile.red() if mode == "light" else tile.blue() >= tile.red()
+    accent = QColor(tokens.accent)
+    assert min(_distance(ink, accent) for ink in inks) <= 12, "the mode's icon is in the accent"
+    assert contrast(accent, tile) >= 3.0
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_damaged_job_s_tile_keeps_its_triangle_in_amber(qt_app, mode) -> None:
+    from qurantext.gui import theme
+    from qurantext.gui.home.job_list import _thumbnail_pixmap
+    from qurantext.jobs.catalog import DAMAGED, JobEntry
 
     theme.apply_theme(qt_app, mode)
-    try:
-        entry = JobEntry(
-            Path("a.qalun.json"), "a", "recitation", NEEDS_REVIEW, 0.0, background=background
-        )
-        image = _thumbnail_pixmap(entry).toImage()
-        tile = image.pixelColor(0, 0).lightness()
-        inks = [image.pixelColor(x, y).lightness() for x in range(12, 36) for y in range(12, 36)]
-        assert max(abs(ink - tile) for ink in inks) > 128
-    finally:
-        theme.apply_theme(qt_app, "light")
+    entry = JobEntry(Path("a.qalun.json"), "a", "", DAMAGED, 0.0)
+    _tile, inks = _inks(_thumbnail_pixmap(entry, qt_app.palette()).toImage())
+    amber = warning_color(qt_app.palette())
+    assert min(_distance(ink, amber) for ink in inks) <= 12
 
 
 def test_the_row_buttons_hide_while_the_list_is_empty(
@@ -1824,3 +1858,230 @@ def test_the_watcher_refreshes_once_for_a_burst_of_changes(
     finally:
         panel.stop_reading()
         panel.deleteLater()
+
+
+def test_a_job_in_one_surah_is_titled_by_it_and_its_file_goes_to_the_detail(
+    qt_app, prefs, monkeypatch
+) -> None:
+    """The bold line says what the job is (الفرقان 7–11), not the recording's file name."""
+    jobs_dir = prefs.job_dirs[0]
+    _save(jobs_dir, "khutbah", cards=[_card(25, 7, 8), _card(25, 9, 11)])
+    _save(jobs_dir, "mixed", cards=[_card(25, 7, 8), _card(26, 1, 3)])
+    monkeypatch.setattr(job_list_module, "stored_surah_names", lambda: {25: "الفرقان"})
+    panel = _listed(prefs)
+    try:
+        panel.resize(420, 400)
+        panel.show()
+        spin(0)
+        rows = [panel.list.itemWidget(panel.list.item(i)) for i in range(panel.list.count())]
+        by_tip = {row.name_label.toolTip(): row for row in rows}
+        titled, mixed = by_tip["khutbah"], by_tip["mixed"]
+        mode = t("home.mode.recitation")
+        assert titled.name_label.text() == t("home.surah_span", surah="الفرقان", ayat="7–11")
+        assert titled.detail_label.text() == t("home.row.detail", name="khutbah", mode=mode)
+        assert mixed.name_label.text() == "mixed", "several surahs: the file names the job"
+        assert mixed.detail_label.text() == t("home.detail", mode=mode, scope="25:7–26:3")
+    finally:
+        panel.stop_reading()
+        panel.close()
+
+
+def test_a_one_ayah_job_s_title_names_one_ayah(qt_app, prefs, monkeypatch) -> None:
+    _save(prefs.job_dirs[0], "single", cards=[_card(25, 7, 7)])
+    monkeypatch.setattr(job_list_module, "stored_surah_names", lambda: {25: "الفرقان"})
+    panel = _listed(prefs)
+    try:
+        panel.show()
+        row = panel.list.itemWidget(panel.list.item(0))
+        assert row.name_label.text() == t("home.surah_span", surah="الفرقان", ayat="7")
+    finally:
+        panel.stop_reading()
+        panel.close()
+
+
+def test_a_long_file_name_in_the_detail_line_is_shortened_in_the_middle(
+    qt_app, prefs, monkeypatch
+) -> None:
+    stem = "a-very-long-recording-name-" * 6 + "end"
+    _save(prefs.job_dirs[0], stem)
+    monkeypatch.setattr(job_list_module, "stored_surah_names", lambda: {25: "الفرقان"})
+    panel = _listed(prefs)
+    try:
+        panel.resize(320, 400)
+        panel.show()
+        spin(0)
+        row = panel.list.itemWidget(panel.list.item(0))
+        shown = row.detail_label.text()
+        assert "…" in shown and shown.endswith(t("home.mode.recitation"))
+        assert row.name_label.toolTip() == stem
+    finally:
+        panel.stop_reading()
+        panel.close()
+
+
+def test_the_context_menu_opens_first(qt_app, prefs, monkeypatch) -> None:
+    _save(prefs.job_dirs[0], "job")
+    panel = _listed(prefs)
+    menus, opened = [], []
+    panel.open_requested.connect(opened.append)
+
+    class FirstChoice(job_list_module.QMenu):
+        def exec(self, *args):  # noqa: A003
+            menus.append([action.text() for action in self.actions()])
+            return self.actions()[0]
+
+    monkeypatch.setattr(job_list_module, "QMenu", FirstChoice)
+    try:
+        panel.show()
+        panel._on_context_menu(panel.list.visualItemRect(panel.list.item(0)).center())
+        assert menus[0][:3] == [
+            t("home.open"),
+            t("home.show_in_folder"),
+            t("home.remove_from_list"),
+        ]
+        assert opened == [panel.list.item(0).data(Qt.ItemDataRole.UserRole).project]
+    finally:
+        panel.stop_reading()
+        panel.close()
+
+
+def test_start_says_what_it_starts(qt_app, prefs, store) -> None:
+    panel = _panel(prefs, store)
+    try:
+        assert panel.start_button.text() == t("home.start") == "Start matching"
+    finally:
+        panel.deleteLater()
+
+
+def _summary_panel(prefs, store, monkeypatch, *, seconds, installed):
+    from qurantext.gui.home import new_job as new_job_module
+    from qurantext.services import model_store
+
+    def duration(path):
+        if seconds is None:
+            raise RuntimeError("ffprobe could not be executed")
+        return seconds
+
+    monkeypatch.setattr(new_job_module, "get_audio_duration", duration)
+    monkeypatch.setattr(model_store, "is_installed", lambda manifest: installed)
+    panel = _panel(prefs, store)
+    panel.recitation_button.setChecked(True)
+    _select_surah(panel, 1)
+    return panel
+
+
+def _summary_lines(panel):
+    return panel.summary_label.text().split("\n")
+
+
+def test_the_summary_waits_for_a_file_then_says_what_start_will_do(
+    qt_app, prefs, store, monkeypatch, tmp_path
+) -> None:
+    from qurantext.services.model_store import LOCAL_MODEL
+
+    audio = tmp_path / "fatiha.mp3"
+    audio.write_bytes(b"x")
+    panel = _summary_panel(prefs, store, monkeypatch, seconds=42 * 60 + 10, installed=False)
+    try:
+        panel.show()
+        assert not panel.summary_label.isVisible(), "nothing to sum up before a file"
+        panel.set_audio(audio)
+        assert wait_for(lambda: "42" in panel.summary_label.text())
+        name = panel.surah_box.currentData()["name"]
+        first, second = _summary_lines(panel)
+        assert first == " · ".join(
+            [
+                t("home.mode.recitation"),
+                t("home.surah_span", surah=name, ayat="1–7"),
+                "42 min of audio",
+                t("home.summary.local"),
+            ]
+        )
+        assert second == t("home.summary.download", mb=LOCAL_MODEL.download_mb)
+        assert "110" in second
+        panel.to_spin.setValue(5)
+        assert t("home.surah_span", surah=name, ayat="1–5") in panel.summary_label.text()
+    finally:
+        panel.stop_probing()
+        panel.deleteLater()
+
+
+def test_the_summary_leaves_out_what_it_cannot_know(
+    qt_app, prefs, store, monkeypatch, tmp_path
+) -> None:
+    """No ffprobe, or a file it cannot read: no length, and never a guessed time."""
+    audio = tmp_path / "unreadable.mp3"
+    audio.write_bytes(b"x")
+    panel = _summary_panel(prefs, store, monkeypatch, seconds=None, installed=True)
+    try:
+        panel.set_audio(audio)
+        spin(300)
+        (line,) = _summary_lines(panel)
+        assert "min" not in line and t("home.summary.local") in line
+    finally:
+        panel.stop_probing()
+        panel.deleteLater()
+
+
+def test_the_summary_says_an_online_job_uploads_the_recording_once(
+    qt_app, prefs, store, monkeypatch, tmp_path
+) -> None:
+    """The WhisperX note's sentence moves into the summary; the note keeps only the link."""
+    prefs.engine = "whisperx"
+    audio = tmp_path / "online.mp3"
+    audio.write_bytes(b"x")
+    panel = _summary_panel(prefs, store, monkeypatch, seconds=90, installed=False)
+    try:
+        panel.show()
+        assert t("home.engine.note") in panel.engine_note.text()
+        panel.set_audio(audio)
+        assert wait_for(lambda: "2 min" in panel.summary_label.text())
+        (line,) = _summary_lines(panel)
+        assert line.endswith(t("home.summary.whisperx")), "online: no model to download"
+        assert t("home.engine.note") not in panel.engine_note.text()
+        assert t("home.engine.change") in panel.engine_note.text()
+    finally:
+        panel.stop_probing()
+        panel.deleteLater()
+
+
+def test_a_lecture_s_summary_names_its_studied_surah_or_none(
+    qt_app, prefs, store, monkeypatch, tmp_path
+) -> None:
+    from qurantext.gui.surahs import select_studied_surah
+
+    audio = tmp_path / "lecture.mp3"
+    audio.write_bytes(b"x")
+    panel = _summary_panel(prefs, store, monkeypatch, seconds=30, installed=True)
+    try:
+        panel.lecture_button.setChecked(True)
+        panel.set_audio(audio)
+        assert wait_for(lambda: t("home.summary.audio.short") in panel.summary_label.text())
+        assert panel.summary_label.text() == " · ".join(
+            [t("home.mode.lecture"), t("home.summary.audio.short"), t("home.summary.local")]
+        )
+        from qurantext.data.quran_db import stored_surah_names
+
+        select_studied_surah(panel.studied_surah_box, 25)
+        assert panel.summary_label.text().split(" · ")[1] == stored_surah_names(store)[25]
+    finally:
+        panel.stop_probing()
+        panel.deleteLater()
+
+
+def test_the_summary_reads_in_arabic(qt_app) -> None:
+    from qurantext.gui import i18n
+    from qurantext.gui.home.new_job import JobSummary
+
+    summary = JobSummary("recitation", "الفاتحة 1–7", 72 * 60, "local", 110)
+    i18n.set_language("ar")
+    try:
+        first, second = summary.lines()
+        assert first.startswith(t("home.mode.recitation"))
+        assert t("home.summary.audio.hours", hours=1, minutes=12) in first
+        assert "110" in second and second == t("home.summary.download", mb=110)
+    finally:
+        i18n.set_language("en")
+    assert JobSummary("lecture", None, None, "whisperx", None).lines() == (
+        f"{t('home.mode.lecture')} · {t('home.summary.whisperx')}",
+    )

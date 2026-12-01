@@ -14,6 +14,8 @@ stops it". The home window listens to ``start_requested``/
 from __future__ import annotations
 
 import html
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
@@ -39,17 +41,20 @@ from PySide6.QtWidgets import (
 from qurantext.config.paths import QURAN_DB_PATH
 from qurantext.config.settings import VIDEO_PRESETS, env_dir, get_settings
 from qurantext.core.subtitles import SUBTITLE_FORMATS
+from qurantext.core.video_common import get_audio_duration
 from qurantext.data.quran_db import ensure_quran_db, list_surahs
 from qurantext.gui import disclosure, theme
 from qurantext.gui.i18n import path_text, plain_title, t, tn
 from qurantext.gui.icons import icon, set_icon
 from qurantext.gui.jobs import JobSpec
 from qurantext.gui.prefs import Prefs
+from qurantext.gui.review.background import BackgroundJobs
 from qurantext.gui.surahs import fill_studied_surah_box, select_studied_surah
 from qurantext.gui.widgets import Card, SectionHeader, make_primary
 from qurantext.jobs.project import SUBTITLE_CHOICES
+from qurantext.services import model_store
 
-__all__ = ["AUDIO_SUFFIXES", "NewJobPanel"]
+__all__ = ["AUDIO_SUFFIXES", "JobSummary", "NewJobPanel"]
 
 AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".mp4", ".mkv"}
 
@@ -76,6 +81,47 @@ _FORMAT_KEYS = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class JobSummary:
+    """What Start will do, said above it once there is a file: facts, never a time estimate.
+
+    *scope* is the surah and ayat already in words (``الفاتحة 1–7``), or None
+    for a lecture left to detect its surah. *duration* is the audio's length
+    in seconds, None when it could not be read. *download_mb* is the speech
+    model still to download, None when it is there or the job does not use it.
+    """
+
+    mode: str
+    scope: str | None
+    duration: float | None
+    engine: str
+    download_mb: int | None
+
+    def lines(self) -> tuple[str, ...]:
+        recitation = self.mode == "recitation"
+        parts = [t("home.mode.recitation") if recitation else t("home.mode.lecture")]
+        if self.scope:
+            parts.append(self.scope)
+        if self.duration is not None:
+            parts.append(_audio_length(self.duration))
+        online = self.engine == "whisperx"
+        parts.append(t("home.summary.whisperx") if online else t("home.summary.local"))
+        first = " · ".join(parts)
+        if self.download_mb is None:
+            return (first,)
+        return (first, t("home.summary.download", mb=self.download_mb))
+
+
+def _audio_length(seconds: float) -> str:
+    """``42 min of audio``; ``1 h 12 min`` from an hour; a short clip says it is under a minute."""
+    if seconds < 60:
+        return t("home.summary.audio.short")
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return tn("home.summary.audio.minutes", minutes)
+    return t("home.summary.audio.hours", hours=minutes // 60, minutes=minutes % 60)
+
+
 class NewJobPanel(QWidget):
     """Collects one job's worth of choices and starts it."""
 
@@ -99,6 +145,9 @@ class NewJobPanel(QWidget):
         self._quran_default = quran_default
         self._db_path = db_path
         self._audio: Path | None = None
+        self._duration: float | None = None
+        self._surah_names: dict[int, str] = {}
+        self._probes = BackgroundJobs(self)
         self._restoring_range = False
         self._running = False
         self.setAcceptDrops(True)
@@ -267,6 +316,11 @@ class NewJobPanel(QWidget):
         )
         self.engine_note.linkActivated.connect(lambda _link: self.settings_requested.emit())
         self.engine_note.setVisible(False)
+
+        self.summary_label = QLabel()
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setVisible(False)
+        layout.addWidget(self.summary_label)
         layout.addWidget(self.engine_note)
 
         start_row = QHBoxLayout()
@@ -416,9 +470,8 @@ class NewJobPanel(QWidget):
             return
 
         self.surah_box.setEnabled(not self._running)
-        fill_studied_surah_box(
-            self.studied_surah_box, {int(s["surah_num"]): str(s["name"]) for s in surahs}
-        )
+        self._surah_names = {int(s["surah_num"]): str(s["name"]) for s in surahs}
+        fill_studied_surah_box(self.studied_surah_box, self._surah_names)
         for surah in surahs:
             self.surah_box.addItem(
                 tn(
@@ -470,11 +523,36 @@ class NewJobPanel(QWidget):
         return self._audio
 
     def set_audio(self, path: Path) -> None:
-        """Set the chosen audio file; used by the dialog, and by drops."""
+        """Set the chosen audio file; used by the dialog, and by drops.
+
+        Its length is read on a worker thread (ffprobe can take a moment on a
+        slow drive); the summary says it once it is known, and leaves it out
+        when it cannot be read.
+        """
+        if path != self._audio:
+            self._duration = None
+            self._probes.start(
+                partial(_audio_seconds, path),
+                on_finished=self._on_duration,
+                on_failed=self._on_duration_failed,
+            )
         self._audio = path
         self.drop_label.setToolTip(path_text(path))
         self._show_audio_lines()
         self._refresh()
+
+    def _on_duration(self, measured: tuple[Path, float | None]) -> None:
+        path, seconds = measured
+        if path == self._audio:
+            self._duration = seconds
+            self._refresh()
+
+    def _on_duration_failed(self, _message: str) -> None:
+        """A read that failed leaves the length out; nothing to tell the person."""
+
+    def stop_probing(self) -> None:
+        """Let go of a length still being read; for whoever is about to drop this panel."""
+        self._probes.stop(wait_ms=0)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 — Qt's name
         if watched is self.drop_label and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
@@ -537,6 +615,7 @@ class NewJobPanel(QWidget):
         if self._restoring_range:
             return
         self._prefs.lecture_surah = self.studied_surah_box.currentData()
+        self._refresh()
 
     def _surah_changed(self) -> None:
         surah = self.surah_box.currentData()
@@ -595,11 +674,13 @@ class NewJobPanel(QWidget):
 
         Only for WhisperX: the engine is chosen in Settings, so the form only
         says it, adds that the token is missing when it is, and links there.
+        Once a file is chosen the summary above says it goes online, so the
+        note keeps only the token and the link.
         """
         if self._prefs.engine != "whisperx":
             self.engine_note.setVisible(False)
             return
-        parts = [html.escape(t("home.engine.note"))]
+        parts = [] if self._audio is not None else [html.escape(t("home.engine.note"))]
         if _token_missing():
             parts.append(html.escape(t("home.engine.no_token", folder=path_text(env_dir()))))
         parts.append(f'<a href="settings">{html.escape(t("home.engine.change"))}</a>')
@@ -671,6 +752,37 @@ class NewJobPanel(QWidget):
         self.problem_label.setText(t(problem) if problem else "")
         self.problem_label.setVisible(problem is not None and not self._running)
         self.start_button.setEnabled(problem is None)
+        summary = self.summary()
+        self.summary_label.setText("\n".join(summary.lines()) if summary else "")
+        self.summary_label.setVisible(summary is not None)
+        self._show_engine_note()
+
+    def summary(self) -> JobSummary | None:
+        """What Start would do with the file chosen; None before there is one."""
+        if self._audio is None:
+            return None
+        engine = self._prefs.engine
+        local = engine != "whisperx"
+        missing = local and not model_store.is_installed(model_store.LOCAL_MODEL)
+        return JobSummary(
+            mode="recitation" if self.recitation_button.isChecked() else "lecture",
+            scope=self._scope(),
+            duration=self._duration,
+            engine=engine,
+            download_mb=model_store.LOCAL_MODEL.download_mb if missing else None,
+        )
+
+    def _scope(self) -> str | None:
+        """The surah and ayat the job covers, in words; None for a lecture left to detect it."""
+        if self.recitation_button.isChecked():
+            surah = self.surah_box.currentData()
+            if not surah:
+                return None
+            first, last = self.from_spin.value(), self.to_spin.value()
+            ayat = str(first) if first == last else f"{first}–{last}"
+            return t("home.surah_span", surah=surah["name"], ayat=ayat)
+        studied = self.studied_surah_box.currentData()
+        return self._surah_names.get(studied) if studied is not None else None
 
     def set_running(self, running: bool) -> None:
         """Disable every input and put the bar and Cancel where Start stood while a job runs."""
@@ -730,6 +842,20 @@ class NewJobPanel(QWidget):
         """
         self.status_label.setText(text)
         self.status_label.setVisible(bool(text))
+
+
+def _audio_seconds(path: Path, **_: object) -> tuple[Path, float | None]:
+    """*path* and its length in seconds, or None when ffprobe is missing or cannot read it.
+
+    Runs on a worker thread; takes (and ignores) the ``progress=`` and
+    ``cancel=`` every background job is called with.
+    """
+    if not path.is_file():
+        return path, None
+    try:
+        return path, get_audio_duration(path)
+    except Exception:
+        return path, None
 
 
 def _token_missing() -> bool:

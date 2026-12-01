@@ -95,7 +95,9 @@ first time) and a form on the right.
    - *Landscape 1920×1080* for YouTube.
    - *Landscape 1280×720* for a smaller file.
    - *Quick draft* to see a fast first version.
-5. Press **Start**.
+5. Read the line above the button: it sums up the job (the kind, the surah and
+   ayat, how long the recording is, and where it is transcribed). Then press
+   **Start matching**.
 
 You'll see progress and an estimate of how long is left. Press **Cancel** at any
 time; nothing is left behind.
@@ -212,16 +214,17 @@ The **sun/moon** button at the top switches between light and dark.
 ## Finding your videos
 
 Every video you've made appears in the list on the left of the main window.
-Each one shows a small picture, its name and where it stands:
+Each one shows a small picture, the surah and ayat it covers (or the recording's
+name when it covers several surahs) and where it stands:
 
-- **Needs review**: Qalun has finished listening and is waiting for you to check.
+- **Ready to review**: Qalun has finished listening and is waiting for you to check.
 - **Reviewed**: you've checked it but haven't made the video yet.
 - **Rendered**: the video is ready.
 - **Changed since the last render**: you edited it after making the video;
   render again to update it.
 
-Double-click a job to open it again. Right-click for **Show in folder** to find
-the files.
+Double-click a job to open it again. Right-click for **Open** and **Show in
+folder** to find the files.
 
 **Remove from list** only hides a job from the list; your files are not deleted.
 

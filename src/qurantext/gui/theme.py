@@ -33,6 +33,7 @@ __all__ = [
     "apply_theme",
     "current_tokens",
     "font",
+    "mix",
     "palette",
     "resolve",
     "stylesheet",
@@ -129,6 +130,16 @@ def palette(tokens: Tokens) -> QPalette:
     p.setColor(disabled, role.Highlight, QColor(tokens.border))
     p.setColor(disabled, role.HighlightedText, QColor(tokens.secondary))
     return p
+
+
+def mix(top: str, bottom: str, amount: float) -> str:
+    """*top* laid over *bottom* at *amount* opacity, as ``#RRGGBB``: a tint of a surface."""
+    a, b = QColor(top), QColor(bottom)
+    channels = (
+        round(x * amount + y * (1 - amount))
+        for x, y in ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))
+    )
+    return "#{:02X}{:02X}{:02X}".format(*channels)
 
 
 def _shifted(hex_value: str, *, dark: bool, amount: int = 112) -> str:

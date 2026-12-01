@@ -221,6 +221,7 @@ class MainWindow(QMainWindow):
         self._prefs.language = code
         self.setWindowTitle(plain_title(t("app.title")))
         self.job_list.stop_reading()
+        self.new_job.stop_probing()
         self._build()
         self._splitter.setSizes(sizes)
         if audio is not None:
@@ -492,6 +493,7 @@ class MainWindow(QMainWindow):
             self._running_spec = None
             self._jobs.stop()
             self.job_list.stop_reading()
+            self.new_job.stop_probing()
             QApplication.quit()
             return
         self._cancel = None
@@ -601,6 +603,7 @@ class MainWindow(QMainWindow):
             return
         self._jobs.stop()
         self.job_list.stop_reading()
+        self.new_job.stop_probing()
         super().closeEvent(event)
 
 

@@ -158,10 +158,13 @@ def no_default_job_dirs(monkeypatch, tmp_path_factory):
 
     The list's reads also make each job's thumbnail under the user's cache
     directory; they go to a throwaway folder here, not the person's own cache.
+    Nor do they read the surahs' names from the checkout's Quran store: a row
+    is titled by its file unless a test gives it the names.
     """
     from qurantext.jobs import catalog
 
     monkeypatch.setattr(catalog, "default_job_dirs", lambda: [])
+    monkeypatch.setattr("qurantext.gui.home.job_list.stored_surah_names", lambda: {})
     cache = tmp_path_factory.getbasetemp() / "user-cache"
     monkeypatch.setattr("qurantext.gui.home.job_list.user_cache_dir", lambda: cache)
 
