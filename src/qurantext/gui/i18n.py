@@ -211,10 +211,9 @@ STRINGS: dict[str, dict[str, str | dict[str, str]]] = {
         "home.empty.hint": "Drop a recording on the right to start one.",
         "home.detail": "{mode} · {scope}",
         # The surah's name is Arabic in both languages; isolated, it keeps the
-        # ayat after it in their own order. The LRM leads because Qt takes a
-        # label's direction from its first strong letter, inside an isolate or not.
-        "home.surah_span": "\u200e\u2068{surah}\u2069 {ayat}",
-        "home.row.detail": "\u200e\u2068{name}\u2069 · {mode}",
+        # ayat after it in their own order, and the line stays left to right.
+        "home.surah_span": "\u2068{surah}\u2069 {ayat}",
+        "home.row.detail": "\u2068{name}\u2069 · {mode}",
         "home.summary.audio.short": "under a minute of audio",
         "home.summary.audio.minutes": {
             "one": "{count} min of audio",
