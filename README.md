@@ -147,7 +147,8 @@ line says the kind and how much of the Quran it covers. Double-clicking a card o
 for review; Open, Show in folder and Remove from list sit under the list (and
 in the right-click menu). Remove from list only hides a job: nothing on disk is
 touched, so it costs nothing to undo. The list follows its folders, so a job
-that appears, goes or is renamed shows without pressing Refresh. Before there
+that appears, goes or is renamed shows by itself; Refresh is in the list's
+right-click menu, and F5 does the same. Before there
 is any job, the list says who the app is for and offers a card for each kind
 of job, recitation or lecture; choosing one sets the form to it.
 

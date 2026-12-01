@@ -360,7 +360,7 @@ def test_no_english_is_left_in_the_arabic_windows(
         if listing.item(i).data(Qt.ItemDataRole.UserRole) is not None
     )
     main.job_list._on_context_menu(listing.visualItemRect(job_row).center())
-    assert menus and len(menus[0]) == 3, "the job's context menu was not shown"
+    assert menus and len(menus[0]) == 5, "the job's context menu was not shown"
 
     fixture_words = set(_LATIN_WORD.findall(str(tmp_path)))
     fixture_words |= {"jobs", "lesson", "m4a", "recitation", "missing", "mp3", "m", "Hello"}

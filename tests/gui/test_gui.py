@@ -3957,3 +3957,68 @@ def test_a_lecture_without_an_episode_renders_as_before(tmp_path, monkeypatch) -
     events: list[ProgressEvent] = []
     jobs_module.run_render(project, progress=events.append)
     assert [(e.stage, e.fraction) for e in events if e.fraction is not None] == [("render", 0.5)]
+
+
+def test_f5_reads_the_job_folders_again(qt_app, home) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from tests.qt_helpers import wait_for
+
+    home.show()
+    home.activateWindow()
+    home.job_list.list.setFocus()
+    QCoreApplication.processEvents()
+    reads = []
+    home.job_list.refreshed.connect(lambda: reads.append(1))
+    QTest.keyClick(home.job_list.list, Qt.Key.Key_F5)
+    assert wait_for(lambda: reads)
+
+
+def test_the_headings_share_a_baseline_and_the_list_starts_with_the_drop_zone(
+    qt_app, home, tmp_path
+) -> None:
+    from qurantext.jobs.project import Project, save_project
+    from tests.qt_helpers import spin
+
+    folder = home._prefs.job_dirs[0] if home._prefs.job_dirs else tmp_path
+    home._prefs.job_dirs = [folder]
+    save_project(
+        Project(audio=folder / "a.mp3", mode="recitation", cards=[]), folder / "a.qalun.json"
+    )
+    home.job_list.refresh()
+    wait_until_listed(home.job_list)
+    home.resize(1024, 680)
+    home.show()
+    spin(50)
+
+    def top(widget):
+        return widget.mapTo(home, widget.rect().topLeft()).y()
+
+    jobs, new = home.job_list.title_label, home.new_job.heading_label
+    assert top(jobs) + jobs.fontMetrics().ascent() == top(new) + new.fontMetrics().ascent()
+    assert home.job_list.list.isVisible()
+    assert top(home.job_list.list) == top(home.new_job.drop_zone)
+
+
+def test_the_panes_are_divided_by_a_plain_line(qt_app, home) -> None:
+    """Not Fusion's dotted grip beside the form's words: one 1 px line, full height."""
+    from PySide6.QtGui import QColor
+
+    from qurantext.gui import theme
+    from tests.qt_helpers import spin
+
+    tokens = theme.apply_theme(qt_app, "light")
+    home.resize(1024, 680)
+    home.show()
+    spin(50)
+    handle = home._splitter.handle(1)
+    assert handle.width() >= 6
+    image = handle.grab().toImage()
+    border = QColor(tokens.border)
+    columns = [
+        x
+        for x in range(image.width())
+        if all(image.pixelColor(x, y) == border for y in range(0, image.height(), 7))
+    ]
+    assert len(columns) == 1, columns

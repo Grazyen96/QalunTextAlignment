@@ -44,6 +44,12 @@ MODES = ("system", "light", "dark")
 
 SP_4, SP_8, SP_12, SP_16, SP_24, SP_32 = 4, 8, 12, 16, 24, 32
 
+#: How much accent the chosen segment's fill takes, and the primary waiting to be enabled.
+#: Keyboard focus fills the chosen segment with the accent itself: no one ring colour
+#: stands 3:1 off both the tint and the accent edge it would replace in the dark theme.
+CHOSEN_TINT = 0.12
+WAITING_TINT = 0.06
+
 
 @dataclass(frozen=True, slots=True)
 class Tokens:
@@ -158,6 +164,9 @@ def stylesheet(tokens: Tokens) -> str:
     t = tokens
     dark = t.name == "dark"
     hover_primary = _shifted(t.accent, dark=dark)
+    fill = t.raised if dark else t.panel
+    chosen = mix(t.accent, fill, CHOSEN_TINT)
+    waiting = mix(t.accent, fill, WAITING_TINT)
     return f"""
 QPushButton, QToolButton {{
     border: 1px solid {t.control};
@@ -174,8 +183,8 @@ QToolButton[autoRaise="true"] {{
 QPushButton:hover, QToolButton:hover {{ border-color: {t.accent}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {t.border}; }}
 QPushButton[segment="true"]:checked {{
-    background: {t.accent};
-    color: {t.on_accent};
+    background: {chosen};
+    color: {t.accent};
     border-color: {t.accent};
 }}
 QToolButton[swatch="true"]:checked {{
@@ -204,10 +213,16 @@ QPushButton[primary="true"] {{
 QPushButton[primary="true"]:hover {{ background: {hover_primary}; }}
 QPushButton[primary="true"][kbdfocus="true"] {{ border: 2px solid {t.text}; padding: 5px 16px; }}
 QPushButton[primary="true"]:disabled {{
-    background: {t.panel};
+    background: {waiting};
     color: {t.secondary};
-    border: 1px solid {t.border};
+    border: 1px solid {t.accent};
     padding: 6px 17px;
+}}
+QPushButton[segment="true"]:checked[kbdfocus="true"] {{
+    background: {t.accent};
+    color: {t.on_accent};
+    border: 1px solid {t.accent};
+    padding: 5px 10px;
 }}
 QPushButton[row="true"] {{
     text-align: left;

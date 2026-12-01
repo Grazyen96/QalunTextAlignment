@@ -167,10 +167,15 @@ def test_a_checked_button_that_is_disabled_keeps_its_text_readable(tokens) -> No
 
 @pytest.mark.parametrize("tokens", THEMES, ids=IDS)
 def test_only_segments_are_filled_when_checked(tokens) -> None:
-    """A disclosure says open by its chevron; a checked swatch says chosen by its ring and name."""
+    """A disclosure says open by its chevron; a checked swatch says chosen by its ring and name.
+
+    The chosen segment is tinted, outlined and lettered in the accent, not
+    filled with it: once Start is enabled it is the one solid accent mark.
+    """
     sheet = theme.stylesheet(tokens)
     rule = _rule(sheet, 'QPushButton[segment="true"]:checked')
-    assert rule["background"] == tokens.accent and rule["color"] == tokens.on_accent
+    assert rule["background"] != tokens.accent and rule["color"] == tokens.accent
+    assert rule["border-color"] == tokens.accent
     assert _measured(rule) >= 4.5
     swatch = _rule(sheet, 'QToolButton[swatch="true"]:checked')
     assert swatch["background"] == "transparent" and swatch["color"] == tokens.accent
@@ -606,3 +611,14 @@ def test_every_colour_added_since_phase_a_reads_on_its_surfaces(tokens) -> None:
     for name, colour, on, floor in checks:
         for surface, value in on.items():
             assert contrast(_c(colour), _c(value)) >= floor, (tokens.name, name, surface)
+
+
+@pytest.mark.parametrize("tokens", THEMES, ids=IDS)
+def test_keyboard_focus_on_the_chosen_segment_changes_its_whole_face_by_3_to_1(tokens) -> None:
+    """A ring cannot do it: in the dark theme no colour stands 3:1 off both the tint and the
+    accent edge it would cover. So focus fills the segment with the accent, and its word turns."""
+    sheet = theme.stylesheet(tokens)
+    chosen = _rule(sheet, 'QPushButton[segment="true"]:checked')
+    focused = _rule(sheet, 'QPushButton[segment="true"]:checked[kbdfocus="true"]')
+    assert contrast(_c(focused["background"]), _c(chosen["background"])) >= 3.0
+    assert _measured(focused) >= 4.5

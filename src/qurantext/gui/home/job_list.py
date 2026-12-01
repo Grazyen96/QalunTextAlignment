@@ -133,11 +133,10 @@ class JobListPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        # The form's spacing: the list's top edge then lines up with its drop zone.
+        layout.setSpacing(theme.SP_12)
 
-        self.refresh_button = QPushButton(t("home.refresh"))
-        self.refresh_button.clicked.connect(self.refresh)
-        set_icon(self.refresh_button, "refresh-cw", size=16)
-        self.header = SectionHeader(t("home.jobs"), trailing=self.refresh_button)
+        self.header = SectionHeader(t("home.jobs"))
         self.title_label = self.header.label
         layout.addWidget(self.header)
 
@@ -408,18 +407,24 @@ class JobListPanel(QWidget):
             self.remove_from_list(entry.project)
 
     def _on_context_menu(self, pos: QPoint) -> None:
+        """A job's actions over its row, then Refresh; Refresh alone over empty space."""
         item = self.list.itemAt(pos)
-        if item is None:
-            return
-        entry = item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(entry, JobEntry):
-            return
+        entry = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         menu = QMenu(self)
-        open_action = menu.addAction(t("home.open"))
-        reveal_action = menu.addAction(t("home.show_in_folder"))
-        remove_action = menu.addAction(t("home.remove_from_list"))
+        open_action = reveal_action = remove_action = None
+        if isinstance(entry, JobEntry):
+            open_action = menu.addAction(t("home.open"))
+            reveal_action = menu.addAction(t("home.show_in_folder"))
+            remove_action = menu.addAction(t("home.remove_from_list"))
+            menu.addSeparator()
+        refresh_action = menu.addAction(t("home.refresh"))
+        refresh_action.setShortcut("F5")
         chosen = menu.exec(self.list.mapToGlobal(pos))
-        if chosen is open_action:
+        if chosen is None:
+            return
+        if chosen is refresh_action:
+            self.refresh()
+        elif chosen is open_action:
             self._on_activated(item)
         elif chosen is reveal_action:
             self.reveal(entry.project)

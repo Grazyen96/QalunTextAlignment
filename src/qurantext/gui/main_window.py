@@ -18,12 +18,13 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtGui import QCloseEvent, QColor, QDesktopServices, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
     QMessageBox,
     QSplitter,
+    QSplitterHandle,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +52,8 @@ from qurantext.utils.progress import CancelToken, ProgressCallback, ProgressEven
 __all__ = ["GUIDE_URL", "MainWindow"]
 
 _JOB_LIST_WIDTH = 300
+#: The splitter's grab area, which is also the gap between the panes; its line is 1 px down the middle.
+_HANDLE_WIDTH = 25
 _WINDOW_SIZE = (1024, 680)
 _KNOWN_STAGES = frozenset(
     {
@@ -159,6 +162,9 @@ class MainWindow(QMainWindow):
 
         self.resize(*_WINDOW_SIZE)
         self._build()
+        # On the window, not the list: the list is rebuilt on a language switch.
+        refresh = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        refresh.activated.connect(lambda: self.job_list.refresh())
 
     def _build(self) -> None:
         self.job_list = JobListPanel(self._prefs)
@@ -170,7 +176,8 @@ class MainWindow(QMainWindow):
         self.new_job.start_requested.connect(self._start)
         self.new_job.cancel_requested.connect(self._request_cancel)
 
-        self._splitter = splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._splitter = splitter = _DividerSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(_HANDLE_WIDTH)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self.job_list)
         splitter.addWidget(self.new_job)
@@ -605,6 +612,37 @@ class MainWindow(QMainWindow):
         self.job_list.stop_reading()
         self.new_job.stop_probing()
         super().closeEvent(event)
+
+
+class _Divider(QSplitterHandle):
+    """A 1 px line down the middle of the grab area in the border colour, the accent under the pointer.
+
+    Fusion's dotted grip sat at mid-height beside the form's words and read as a stray mark.
+    """
+
+    def __init__(self, orientation, parent) -> None:  # noqa: ANN001 - Qt types
+        super().__init__(orientation, parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def event(self, event: QEvent) -> bool:  # noqa: A003 - Qt override
+        if event.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverLeave):
+            self.update()
+        return super().event(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802, ANN001 - Qt override
+        tokens = current_tokens()
+        colour = QColor(tokens.accent if self.underMouse() else tokens.border)
+        painter = QPainter(self)
+        if self.orientation() == Qt.Orientation.Horizontal:
+            painter.fillRect(self.width() // 2, 0, 1, self.height(), colour)
+        else:
+            painter.fillRect(0, self.height() // 2, self.width(), 1, colour)
+        painter.end()
+
+
+class _DividerSplitter(QSplitter):
+    def createHandle(self) -> QSplitterHandle:  # noqa: N802 - Qt override
+        return _Divider(self.orientation(), self)
 
 
 def _raise(window: QWidget) -> None:

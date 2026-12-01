@@ -1336,7 +1336,6 @@ def test_the_home_panels_wear_the_presentation_layer(
         assert isinstance(jobs.header, SectionHeader) and jobs.title_label is jobs.header.label
         assert jobs.title_label.font().pointSizeF() == theme.font("section").pointSizeF()
         for button, name in (
-            (jobs.refresh_button, "refresh-cw"),
             (jobs.open_button, "pencil"),
             (jobs.reveal_button, "folder"),
             (jobs.remove_button, "x"),
@@ -1362,8 +1361,8 @@ def test_the_home_panels_wear_the_presentation_layer(
         panel.deleteLater()
 
 
-def test_the_chosen_mode_is_filled_and_its_icon_reads_on_the_fill(qt_app, prefs, store) -> None:
-    """The mode toggle is a segment: checked, its icon's On pixmap is drawn in on_accent."""
+def test_the_chosen_mode_is_tinted_and_its_icon_reads_in_the_accent(qt_app, prefs, store) -> None:
+    """The mode toggle is a segment: checked, its icon's On pixmap is drawn in the accent, as its word."""
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QIcon
 
@@ -1384,10 +1383,52 @@ def test_the_chosen_mode_is_filled_and_its_icon_reads_on_the_fill(qt_app, prefs,
             for y in range(image.height())
             if image.pixelColor(x, y).alpha() > 200
         }
-        assert theme.LIGHT.on_accent.upper() in colours
+        assert theme.LIGHT.accent.upper() in colours
         sheet = qt_app.styleSheet()
         assert 'QPushButton[segment="true"]:checked' in sheet
         assert "QPushButton:checked" not in sheet and "QToolButton:checked" not in sheet
+    finally:
+        panel.deleteLater()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_keyboard_focus_turns_the_chosen_modes_icon_with_its_word(
+    qt_app, prefs, store, mode
+) -> None:
+    """Focused from the keyboard the chosen segment is filled with the accent: its icon goes to on_accent."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QIcon
+
+    from qurantext.gui import theme
+
+    tokens = theme.apply_theme(qt_app, mode)
+
+    def on_colours(button):
+        image = button.icon().pixmap(QSize(16, 16), QIcon.Mode.Normal, QIcon.State.On).toImage()
+        return {
+            image.pixelColor(x, y).name().upper()
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y).alpha() > 200
+        }
+
+    panel = _panel(prefs, store)
+    try:
+        panel.show()
+        panel.activateWindow()
+        panel.lecture_button.setChecked(True)
+        panel.choose_button.setFocus(Qt.FocusReason.MouseFocusReason)
+        spin(0)
+        assert tokens.accent.upper() in on_colours(panel.lecture_button)
+        panel.lecture_button.setFocus(Qt.FocusReason.TabFocusReason)
+        spin(0)
+        assert tokens.on_accent.upper() in on_colours(panel.lecture_button)
+        panel.choose_button.setFocus(Qt.FocusReason.MouseFocusReason)
+        spin(0)
+        assert tokens.accent.upper() in on_colours(panel.lecture_button)
+        panel.lecture_button.setFocus(Qt.FocusReason.MouseFocusReason)
+        spin(0)
+        assert tokens.accent.upper() in on_colours(panel.lecture_button), "a click keeps the tint"
     finally:
         panel.deleteLater()
 
@@ -1411,6 +1452,7 @@ def test_a_disabled_start_still_shows_its_text(qt_app, prefs, store) -> None:
         assert panel.start_button.property("primary") is True
         rule = _rule(qt_app.styleSheet(), 'QPushButton[primary="true"]:disabled')
         assert contrast(QColor(rule["color"]), QColor(rule["background"])) >= 4.5
+        assert theme.LIGHT.accent in rule["border"], "still reads as the primary action"
     finally:
         panel.deleteLater()
 
@@ -1422,7 +1464,7 @@ def test_the_form_is_a_column_of_the_jobs_own_choices(qt_app, prefs, store) -> N
 
     panel = _panel(prefs, store)
     try:
-        assert panel.column.maximumWidth() == 560
+        assert panel.column.maximumWidth() == 720
         labels = [
             panel.more_form.itemAt(row, QFormLayout.ItemRole.LabelRole).widget().text()
             for row in range(panel.more_form.rowCount())
@@ -2142,3 +2184,52 @@ def test_the_job_list_is_named_for_a_screen_reader(qt_app, prefs) -> None:
         assert panel.list.accessibleName() == t("home.jobs")
     finally:
         panel.stop_reading()
+
+
+@pytest.mark.parametrize(
+    "direction", [Qt.LayoutDirection.LeftToRight, Qt.LayoutDirection.RightToLeft]
+)
+def test_the_form_column_grows_to_720_and_centres_beyond(qt_app, prefs, store, direction) -> None:
+    panel = _panel(prefs, store)
+    panel.setLayoutDirection(direction)
+    try:
+        panel.resize(600, 700)
+        panel.show()
+        spin(0)
+        assert panel.column.width() == 600, "narrower than its cap: it fills the pane"
+        panel.resize(1100, 700)
+        spin(0)
+        left = panel.column.x()
+        right = panel.width() - panel.column.geometry().right() - 1
+        assert panel.column.width() == 720 and abs(left - right) <= 1
+    finally:
+        panel.deleteLater()
+
+
+def test_refresh_is_in_the_menu_even_over_empty_space(qt_app, prefs, monkeypatch) -> None:
+    _save(prefs.job_dirs[0], "job")
+    panel = _listed(prefs)
+    menus, reads = [], []
+
+    class LastChoice(job_list_module.QMenu):
+        def exec(self, *args):  # noqa: A003
+            menus.append([a.text() for a in self.actions() if not a.isSeparator()])
+            return self.actions()[-1]
+
+    monkeypatch.setattr(job_list_module, "QMenu", LastChoice)
+    try:
+        panel.resize(300, 500)
+        panel.show()
+        spin(0)
+        assert not hasattr(panel, "refresh_button")
+        panel.refreshed.connect(lambda: reads.append(1))
+        below = panel.list.viewport().rect().bottomLeft() + QPointF(5, -5).toPoint()
+        assert panel.list.itemAt(below) is None
+        panel._on_context_menu(below)
+        assert menus[-1] == [t("home.refresh")]
+        assert wait_for(lambda: reads)
+        panel._on_context_menu(panel.list.visualItemRect(panel.list.item(0)).center())
+        assert menus[-1][-1] == t("home.refresh") and menus[-1][0] == t("home.open")
+    finally:
+        panel.stop_reading()
+        panel.close()

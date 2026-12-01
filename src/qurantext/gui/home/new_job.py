@@ -45,6 +45,7 @@ from qurantext.core.subtitles import SUBTITLE_FORMATS
 from qurantext.core.video_common import get_audio_duration
 from qurantext.data.quran_db import ensure_quran_db, list_surahs
 from qurantext.gui import disclosure, theme
+from qurantext.gui.focus import KBDFOCUS
 from qurantext.gui.i18n import path_text, plain_title, t, tn
 from qurantext.gui.icons import icon, set_icon
 from qurantext.gui.jobs import JobSpec
@@ -73,7 +74,7 @@ _SUBTITLE_KEYS = {
 }
 _DROP_ZONE_HEIGHT = 112
 _STEP_BUTTON_PX = 28
-_COLUMN_WIDTH = 560
+_COLUMN_WIDTH = 720
 _DROP_ICON_SIZE = 24
 
 _FORMAT_KEYS = {
@@ -163,12 +164,11 @@ class NewJobPanel(QWidget):
         self._refresh()
 
     def _build(self) -> None:
-        outer = QHBoxLayout(self)
+        self._outer = outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.column = QWidget()
         self.column.setMaximumWidth(_COLUMN_WIDTH)
         outer.addWidget(self.column, 1)
-        outer.addStretch(0)
         layout = QVBoxLayout(self.column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.SP_12)
@@ -205,9 +205,11 @@ class NewJobPanel(QWidget):
         self.recitation_button.setCheckable(True)
         self.lecture_button = QPushButton(t("home.mode.lecture"))
         self.lecture_button.setCheckable(True)
-        for button, name in ((self.recitation_button, "mic"), (self.lecture_button, "book-open")):
+        self._segment_icons = {self.recitation_button: "mic", self.lecture_button: "book-open"}
+        for button in self._segment_icons:
             button.setProperty("segment", True)
-            set_icon(button, name, size=16, on_role="on_accent")
+            button.installEventFilter(self)
+            self._show_segment_icon(button)
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
         self._mode_group.addButton(self.recitation_button)
@@ -560,7 +562,24 @@ class NewJobPanel(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 — Qt's name
         if watched is self.drop_label and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self._show_audio_lines()
+        elif (
+            event.type() == QEvent.Type.DynamicPropertyChange
+            and event.propertyName().data() == KBDFOCUS.encode()
+            and watched in self._segment_icons
+        ):
+            self._show_segment_icon(watched)
         return super().eventFilter(watched, event)
+
+    def _show_segment_icon(self, button: QPushButton) -> None:
+        """Checked, the icon is in the accent as its word; on the accent fill keyboard focus gives, on it."""
+        on_role = "on_accent" if button.property(KBDFOCUS) else "accent"
+        set_icon(button, self._segment_icons[button], size=16, on_role=on_role)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001 — Qt's name
+        """Centre the column once the pane is wider than it may grow, in either direction."""
+        side = max(0, (event.size().width() - _COLUMN_WIDTH) // 2)
+        self._outer.setContentsMargins(side, 0, side, 0)
+        super().resizeEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 — Qt's name
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
