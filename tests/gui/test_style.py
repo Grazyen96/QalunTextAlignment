@@ -204,3 +204,34 @@ def test_keyboard_focus_rings_an_indicator_outside_its_box(qt_app, mode, kind) -
     assert box.hasFocus()
     assert _column_has(box, x, y, accent, slack=40, width=2), "the ring, outside the box"
     window.close()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("kind", [QCheckBox, QRadioButton])
+def test_the_ring_follows_focus_given_by_tab_order_not_only_a_key_press(qt_app, mode, kind) -> None:
+    """Focus moved along the tab order in code (a dialog opening on its first box) is keyboard focus.
+
+    Qt marks the window for keyboard focus only when a key goes through the
+    application, so the ring keys off the focus marker instead.
+    """
+    tokens = theme.apply_theme(qt_app, mode)
+    window = QWidget()
+    column = QVBoxLayout(window)
+    other, box = QLineEdit(), kind("x")
+    column.addWidget(other)
+    column.addWidget(box)
+    window.show()
+    window.activateWindow()
+    other.setFocus(Qt.FocusReason.MouseFocusReason)
+    qt_app.processEvents()
+    x, y = _indicator_left(box)
+    accent = QColor(tokens.accent)
+    box.setFocus(Qt.FocusReason.TabFocusReason)
+    qt_app.processEvents()
+    assert box.hasFocus()
+    assert _column_has(box, x, y, accent, slack=40, width=2), "the ring on Tab focus"
+    other.setFocus(Qt.FocusReason.MouseFocusReason)
+    box.setFocus(Qt.FocusReason.MouseFocusReason)
+    qt_app.processEvents()
+    assert not _column_has(box, x, y, accent, slack=40, width=2), "no ring for a click"
+    window.close()

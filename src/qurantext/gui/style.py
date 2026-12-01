@@ -14,9 +14,11 @@ exactly what Fusion highlights.
 
 Fusion's keyboard highlight on an indicator is one faint stroke, so the
 proxy also rings it: each indicator is given room around it, and a 2 px
-ring in the highlight is drawn there while the focus came from the
-keyboard. The colours are read at draw time, so a theme switch needs
-nothing here.
+ring in the highlight is drawn there while ``gui/focus.py`` marks the
+widget as focused from the keyboard. Qt's own keyboard-focus flag is set
+only when a key goes through the application, not when code moves the
+focus along the tab order. The colours are read at draw time, so a theme
+switch needs nothing here.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from PySide6.QtGui import QColor, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QProxyStyle, QStyle
 
 from qurantext.gui import theme
+from qurantext.gui.focus import KBDFOCUS
 
 __all__ = ["QalunStyle"]
 
@@ -73,12 +76,12 @@ class QalunStyle(QProxyStyle):
         finally:
             option.rect = room
         checkbox = element == QStyle.PrimitiveElement.PE_IndicatorCheckBox
-        if _keyboard_focused(option):
+        if _focused(option) and widget is not None and widget.property(KBDFOCUS):
             colour = option.palette.color(QPalette.ColorRole.Highlight)
             half = _RING / 2
             ring = QRectF(room).adjusted(half, half, -half, -half)
             _outline(painter, ring, colour, _RING, _RADIUS + _RING_ROOM if checkbox else None)
-        else:
+        if not _keyboard_focused(option):
             colour = option.palette.color(QPalette.ColorRole.PlaceholderText)
             _outline(
                 painter,
