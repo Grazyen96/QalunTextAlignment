@@ -1490,7 +1490,12 @@ def test_cancel_says_so_in_the_status_line_without_a_dialog(
     assert reviews == [] and _running_rows(home) == []
 
 
-def test_a_failure_says_what_went_wrong(qt_app, home, reviews, tmp_path, monkeypatch) -> None:
+def test_a_failure_says_what_went_wrong_under_start(
+    qt_app, home, reviews, tmp_path, monkeypatch
+) -> None:
+    """In the window, not a box: a heading, the job's own words to copy, and two ways on."""
+    from PySide6.QtCore import Qt
+
     from qurantext.gui import main_window as module
     from qurantext.gui.i18n import t
 
@@ -1498,16 +1503,234 @@ def test_a_failure_says_what_went_wrong(qt_app, home, reviews, tmp_path, monkeyp
         raise RuntimeError("the recogniser is unreachable")
 
     _fake_matching(monkeypatch, before=fail)
-    warned: list = []
-    monkeypatch.setattr(module.QMessageBox, "warning", lambda *a: warned.append(a))
+    monkeypatch.setattr(module.QMessageBox, "warning", lambda *a: pytest.fail("no dialog"))
+    home.show()
 
     _run_start(qt_app, home, _spec(tmp_path, output_dir=tmp_path / "jobs"))
 
-    assert "the recogniser is unreachable" in home.new_job.status_label.text()
-    assert warned and reviews == [] and _running_rows(home) == []
-    _parent, title, body = warned[0]
-    assert title == t("home.failed.title")
-    assert body == t("home.failed", details="the recogniser is unreachable")
+    panel = home.new_job
+    assert panel.failure_panel.isVisible()
+    assert panel.failure_heading.text() == t("home.failure.heading")
+    assert "the recogniser is unreachable" in panel.failure_details.text()
+    flags = panel.failure_details.textInteractionFlags()
+    assert flags & Qt.TextInteractionFlag.TextSelectableByMouse, "the details can be copied"
+    assert panel.retry_button.text() == t("home.failure.retry")
+    assert panel.log_button.text() == t("home.open_log_folder")
+    assert panel.status_label.text() == "", "said once, in the panel"
+    assert not panel.start_button.isHidden() and reviews == [] and _running_rows(home) == []
+
+
+def test_try_again_runs_the_same_job_and_the_panel_goes(
+    qt_app, home, reviews, tmp_path, monkeypatch
+) -> None:
+    calls: list = []
+    failures = ["the recogniser is unreachable"]
+
+    def fail_once(progress, cancel):
+        if failures:
+            raise RuntimeError(failures.pop())
+
+    _fake_matching(monkeypatch, calls, before=fail_once)
+    home.show()
+    spec = _spec(tmp_path, output_dir=tmp_path / "jobs")
+    _run_start(qt_app, home, spec)
+    assert home.new_job.failure_panel.isVisible()
+
+    home.new_job.retry_button.click()
+    assert home.new_job.failure_panel.isHidden(), "gone as soon as the job starts again"
+    _spin_until(qt_app, lambda: home._cancel is None)
+    _spin_until(qt_app, lambda: home._jobs.active == 0)
+
+    assert calls == [spec, spec]
+    assert home.new_job.failure_panel.isHidden()
+
+
+def test_open_log_folder_under_a_failure_opens_the_logs(
+    qt_app, home, reviews, tmp_path, monkeypatch
+) -> None:
+    from qurantext.config.paths import user_log_dir
+    from qurantext.gui.home import new_job as new_job_module
+    from qurantext.gui.i18n import path_text, t
+
+    def fail(progress, cancel):
+        raise RuntimeError("boom")
+
+    _fake_matching(monkeypatch, before=fail)
+    opened: list = []
+    answer = [True]
+    monkeypatch.setattr(
+        new_job_module, "open_folder", lambda folder: opened.append(folder) or answer[0]
+    )
+    home.show()
+    _run_start(qt_app, home, _spec(tmp_path, output_dir=tmp_path / "jobs"))
+
+    home.new_job.log_button.click()
+    assert opened == [user_log_dir()]
+    assert home.new_job.log_failed_label.isHidden()
+    answer[0] = False
+    home.new_job.log_button.click()
+    assert home.new_job.log_failed_label.isVisible()
+    assert home.new_job.log_failed_label.text() == t(
+        "home.open_log_failed", path=path_text(user_log_dir())
+    )
+
+
+@pytest.mark.parametrize("change", ["audio", "mode"])
+def test_the_failure_goes_when_the_audio_or_the_mode_changes(
+    qt_app, home, reviews, tmp_path, monkeypatch, change
+) -> None:
+    def fail(progress, cancel):
+        raise RuntimeError("boom")
+
+    _fake_matching(monkeypatch, before=fail)
+    home.show()
+    spec = _spec(tmp_path, output_dir=tmp_path / "jobs")
+    home.new_job.set_audio(Path(spec.audio))
+    _run_start(qt_app, home, spec)
+    assert home.new_job.failure_panel.isVisible()
+
+    home.new_job.set_audio(Path(spec.audio))
+    assert home.new_job.failure_panel.isVisible(), "the same file again is no change"
+    if change == "audio":
+        other = tmp_path / "b.mp3"
+        other.touch()
+        home.new_job.set_audio(other)
+    else:
+        home.new_job.lecture_button.click()
+    assert home.new_job.failure_panel.isHidden()
+
+
+def test_the_failure_is_said_again_in_the_new_language(
+    qt_app, home, reviews, tmp_path, monkeypatch
+) -> None:
+    from qurantext.gui import i18n
+
+    def fail(progress, cancel):
+        raise RuntimeError("the recogniser is unreachable")
+
+    _fake_matching(monkeypatch, before=fail)
+    home.show()
+    _run_start(qt_app, home, _spec(tmp_path, output_dir=tmp_path / "jobs"))
+    try:
+        assert home.set_language("ar")
+        panel = home.new_job
+        qt_app.processEvents()
+        assert panel.failure_panel.isVisible()
+        assert panel.failure_heading.text() == i18n.STRINGS["ar"]["home.failure.heading"]
+        assert panel.retry_button.text() == i18n.STRINGS["ar"]["home.failure.retry"]
+        assert "the recogniser is unreachable" in panel.failure_details.text()
+    finally:
+        home.set_language("en")
+
+
+def _wait_for_cancel(started: list):
+    def wait(progress, cancel):
+        started.append(True)
+        for _ in range(1000):
+            cancel.raise_if_cancelled("detect")
+            __import__("time").sleep(0.01)
+
+    return wait
+
+
+def test_cancel_in_the_first_half_minute_stops_without_asking(
+    qt_app, home, reviews, tmp_path, monkeypatch
+) -> None:
+    from qurantext.gui import main_window as module
+
+    started: list = []
+    _fake_matching(monkeypatch, before=_wait_for_cancel(started))
+    monkeypatch.setattr(module.QMessageBox, "exec", lambda *a: pytest.fail("no question"))
+    home.new_job.start_requested.emit(_spec(tmp_path, output_dir=tmp_path / "jobs"))
+    _spin_until(qt_app, lambda: started)
+    assert home._started_at is not None
+
+    home._started_at = __import__("time").monotonic() - 29
+    token = home._cancel
+    home.new_job.cancel_button.click()
+    assert token.cancelled
+    _spin_until(qt_app, lambda: home._cancel is None)
+    assert home._started_at is None
+
+
+@pytest.mark.parametrize(
+    ("ran", "said"),
+    [
+        (8 * 60 + 20, "It has been running for 8 minutes. The work so far will be lost."),
+        (45, "It has been running for 45 seconds. The work so far will be lost."),
+    ],
+)
+def test_cancel_after_half_a_minute_asks_and_escape_keeps_going(
+    qt_app, home, reviews, tmp_path, monkeypatch, ran, said
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from qurantext.gui import main_window as module
+
+    started: list = []
+    shown: list = []
+    keys = [Qt.Key.Key_Escape]
+
+    def answer(box, *_args):
+        shown.append(
+            (box.windowTitle(), box.text(), box.defaultButton().text(), box.escapeButton().text())
+        )
+        box.show()
+        QTest.keyClick(box, keys.pop(0))
+        return 0
+
+    _fake_matching(monkeypatch, before=_wait_for_cancel(started))
+    monkeypatch.setattr(module.QMessageBox, "exec", answer)
+    home.new_job.start_requested.emit(_spec(tmp_path, output_dir=tmp_path / "jobs"))
+    _spin_until(qt_app, lambda: started)
+    home._started_at = __import__("time").monotonic() - ran
+    token = home._cancel
+
+    home.new_job.cancel_button.click()
+    assert shown == [("Stop this job?", said, "Keep going", "Keep going")]
+    assert not token.cancelled, "Escape keeps the job"
+
+    def press_stop(box, *_args):
+        shown.append(box.windowTitle())
+        box.show()
+        next(b for b in box.buttons() if b.text() == "Stop job").click()
+        return 0
+
+    monkeypatch.setattr(module.QMessageBox, "exec", press_stop)
+    home.new_job.cancel_button.click()
+    assert token.cancelled
+    _spin_until(qt_app, lambda: home._cancel is None)
+    assert home.new_job.status_label.text() == module.t("home.cancelled")
+
+
+def test_several_files_dropped_at_once_say_the_first_is_used(qt_app, home, tmp_path) -> None:
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+
+    files = []
+    for name in ("one.mp3", "notes.txt", "two.wav", "three.m4a", "four.mp3", "five.mp3"):
+        (tmp_path / name).touch()
+        files.append(tmp_path / name)
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path)) for path in files])
+    event = QDropEvent(
+        QPointF(0, 0),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    home.show()
+    home.new_job.dropEvent(event)
+
+    assert home.new_job.audio_path == tmp_path / "one.mp3"
+    assert home.new_job.status_label.text() == "Using the first of 5 audio files."
+    assert home.set_language("ar")
+    try:
+        assert home.new_job.status_label.text() == "استُخدم الأول من \u20685\u2069 ملفات صوتية."
+    finally:
+        home.set_language("en")
 
 
 class _NoOpThread:

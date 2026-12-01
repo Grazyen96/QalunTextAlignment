@@ -100,7 +100,13 @@ first time) and a form on the right.
    **Start matching**.
 
 You'll see progress and an estimate of how long is left. Press **Cancel** at any
-time; nothing is left behind.
+time; nothing is left behind. After the first half minute Qalun asks before it
+stops, so a stray click does not throw the work away: **Keep going** is the
+default.
+
+If the job stops with an error, a note under the button says what went wrong.
+Press **Try again** to run the same job once more, or **Open log folder** to
+find the log to send to whoever helps you.
 
 ### Step 2: Check the result
 

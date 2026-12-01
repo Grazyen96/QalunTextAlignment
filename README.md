@@ -152,7 +152,8 @@ right-click menu, and F5 does the same. Before there
 is any job, the list says who the app is for and offers a card for each kind
 of job, recitation or lecture; choosing one sets the form to it.
 
-**Starting a job.** Drop an audio file, say whether it is a recitation or a
+**Starting a job.** Drop an audio file (drop several and the first is used, which
+the line under the form says), say whether it is a recitation or a
 lecture, pick the surah (and, for a recitation, its first and last ayah:
 a recitation has no automatic detection in the window), choose a video size,
 and press Start matching. Once a file is chosen, a line above the button sums
@@ -165,7 +166,11 @@ subtitles. Leave it on "Detect automatically" and the surah heard the longest
 is used; the review window can change it later ("Surah on the cards").
 Matching the same recording again keeps a surah chosen earlier unless you pick
 another one, as it keeps the video's look. Progress and remaining time show as
-it runs, Cancel stops it, and a cancelled job leaves nothing behind. The first
+it runs, Cancel stops it, and a cancelled job leaves nothing behind; once a job
+has run for half a minute, Cancel first asks, and Escape keeps it going. A job
+that stops with an error says so under the button, with the error's own words
+to copy, Try again (the same job) and Open log folder; the note goes when a
+new job starts or the recording or its kind changes. The first
 job transcribed on this computer downloads the speech model once (about
 110 MB), shown as its own stage. Matching done, the review opens automatically
 so corrections happen before anything is rendered.

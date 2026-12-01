@@ -39,12 +39,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qurantext.config.paths import QURAN_DB_PATH
+from qurantext.config.paths import QURAN_DB_PATH, user_log_dir
 from qurantext.config.settings import VIDEO_PRESETS, env_dir, get_settings
 from qurantext.core.subtitles import SUBTITLE_FORMATS
 from qurantext.core.video_common import get_audio_duration
 from qurantext.data.quran_db import ensure_quran_db, list_surahs
 from qurantext.gui import disclosure, theme
+from qurantext.gui.files import open_folder
 from qurantext.gui.focus import KBDFOCUS
 from qurantext.gui.i18n import path_text, plain_title, t, tn
 from qurantext.gui.icons import icon, set_icon
@@ -52,7 +53,7 @@ from qurantext.gui.jobs import JobSpec
 from qurantext.gui.prefs import Prefs
 from qurantext.gui.review.background import BackgroundJobs
 from qurantext.gui.surahs import fill_studied_surah_box, select_studied_surah
-from qurantext.gui.widgets import Card, SectionHeader, make_primary
+from qurantext.gui.widgets import Card, SectionHeader, attention_icon, make_primary
 from qurantext.jobs.project import SUBTITLE_CHOICES
 from qurantext.services import model_store
 
@@ -76,6 +77,7 @@ _DROP_ZONE_HEIGHT = 112
 _STEP_BUTTON_PX = 28
 _COLUMN_WIDTH = 720
 _DROP_ICON_SIZE = 24
+_FAILURE_ICON_SIZE = 20
 
 _FORMAT_KEYS = {
     "srt": "format.srt",
@@ -115,6 +117,14 @@ class JobSummary:
         return (first, t("home.summary.download", mb=self.download_mb))
 
 
+@dataclass(frozen=True, slots=True)
+class Failure:
+    """A job that stopped with an error: what it said, and the job itself, for Try again."""
+
+    details: str
+    spec: JobSpec
+
+
 def _audio_length(seconds: float) -> str:
     """``42 min of audio``; ``1 h 12 min`` from an hour; a short clip says it is under a minute."""
     if seconds < 60:
@@ -134,6 +144,8 @@ class NewJobPanel(QWidget):
     cancel_requested = Signal()
     #: The engine note's link was followed: the window opens Settings.
     settings_requested = Signal()
+    #: Several audio files were dropped at once and the first was kept; carries how many.
+    several_audio_dropped = Signal(int)
 
     def __init__(
         self,
@@ -153,6 +165,7 @@ class NewJobPanel(QWidget):
         self._probes = BackgroundJobs(self)
         self._restoring_range = False
         self._running = False
+        self._failure: Failure | None = None
         self.setAcceptDrops(True)
 
         self.format_boxes: dict[str, QCheckBox] = {}
@@ -350,6 +363,8 @@ class NewJobPanel(QWidget):
         self.problem_label.setWordWrap(True)
         self.problem_label.setFont(theme.font("secondary"))
         layout.addWidget(self.problem_label)
+        self._build_failure_panel()
+        layout.addWidget(self.failure_panel)
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
@@ -357,6 +372,83 @@ class NewJobPanel(QWidget):
         layout.addWidget(self.status_label)
         layout.addStretch(1)
         self._align_label_columns()
+
+    def _build_failure_panel(self) -> None:
+        """What a failed job said, under the Start row, with the two ways on from it."""
+        self.failure_panel = Card()
+        body = self.failure_panel.body
+        body.setContentsMargins(theme.SP_12, theme.SP_12, theme.SP_12, theme.SP_12)
+        heading_row = QHBoxLayout()
+        heading_row.setSpacing(theme.SP_8)
+        self.failure_icon = QLabel()
+        self.failure_icon.setFixedSize(QSize(_FAILURE_ICON_SIZE, _FAILURE_ICON_SIZE))
+        heading_row.addWidget(self.failure_icon)
+        self.failure_heading = QLabel(t("home.failure.heading"))
+        bold = self.failure_heading.font()
+        bold.setBold(True)
+        self.failure_heading.setFont(bold)
+        heading_row.addWidget(self.failure_heading, 1)
+        body.addLayout(heading_row)
+        edge = Qt.AlignmentFlag.AlignRight if self.isRightToLeft() else Qt.AlignmentFlag.AlignLeft
+        self.failure_details = QLabel()
+        self.failure_details.setTextFormat(Qt.TextFormat.PlainText)
+        self.failure_details.setWordWrap(True)
+        # The details are the job's own words, English in either language: pinned to
+        # the edge the panel reads from rather than to the edge their letters start at.
+        self.failure_details.setAlignment(edge | Qt.AlignmentFlag.AlignAbsolute)
+        self.failure_details.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        self.failure_details.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.failure_details.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        body.addWidget(self.failure_details)
+        buttons = QHBoxLayout()
+        self.retry_button = QPushButton(t("home.failure.retry"))
+        set_icon(self.retry_button, "refresh-cw", size=16)
+        self.retry_button.clicked.connect(self._retry)
+        self.log_button = QPushButton(t("home.open_log_folder"))
+        set_icon(self.log_button, "folder-open", size=16)
+        self.log_button.clicked.connect(self._open_log_folder)
+        buttons.addWidget(self.retry_button)
+        buttons.addWidget(self.log_button)
+        buttons.addStretch(1)
+        body.addLayout(buttons)
+        self.log_failed_label = QLabel()
+        self.log_failed_label.setWordWrap(True)
+        self.log_failed_label.setVisible(False)
+        body.addWidget(self.log_failed_label)
+        self.failure_panel.setVisible(False)
+        self._show_failure_icon()
+
+    @property
+    def failure(self) -> Failure | None:
+        """The failed job shown under Start, or None."""
+        return self._failure
+
+    def show_failure(self, failure: Failure | None) -> None:
+        """Show what *failure* said under Start until a job starts or the audio or mode changes."""
+        self._failure = failure
+        self.failure_details.setText(failure.details if failure is not None else "")
+        self.log_failed_label.setVisible(False)
+        self.failure_panel.setVisible(failure is not None)
+
+    def _retry(self) -> None:
+        if self._failure is not None:
+            self.start_requested.emit(self._failure.spec)
+
+    def _open_log_folder(self) -> None:
+        folder = user_log_dir()
+        opened = open_folder(folder)
+        self.log_failed_label.setText(
+            "" if opened else t("home.open_log_failed", path=path_text(folder))
+        )
+        self.log_failed_label.setVisible(not opened)
+
+    def _show_failure_icon(self) -> None:
+        self.failure_icon.setPixmap(
+            attention_icon("triangle-alert", _FAILURE_ICON_SIZE, self.failure_icon)
+        )
 
     def _align_label_columns(self) -> None:
         """Give the two forms one label column, so "More options" lines up with the form above.
@@ -490,7 +582,7 @@ class NewJobPanel(QWidget):
         self._surah_changed()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802 — Qt's name
-        if _first_audio(event.mimeData().urls()) is not None:
+        if _audio_files(event.mimeData().urls()):
             event.acceptProposedAction()
             self._set_drag_over(True)
 
@@ -500,10 +592,12 @@ class NewJobPanel(QWidget):
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802 — Qt's name
         self._set_drag_over(False)
-        path = _first_audio(event.mimeData().urls())
-        if path is not None:
-            self.set_audio(path)
+        files = _audio_files(event.mimeData().urls())
+        if files:
+            self.set_audio(files[0])
             event.acceptProposedAction()
+        if len(files) > 1:
+            self.several_audio_dropped.emit(len(files))
 
     def _set_drag_over(self, over: bool) -> None:
         """Light the zone while an accepted drag is over it; the stylesheet reads the property."""
@@ -536,6 +630,7 @@ class NewJobPanel(QWidget):
         """
         if path != self._audio:
             self._duration = None
+            self.show_failure(None)
             self._probes.start(
                 partial(_audio_seconds, path),
                 on_finished=self._on_duration,
@@ -584,6 +679,7 @@ class NewJobPanel(QWidget):
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 — Qt's name
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._show_drop_icon()
+            self._show_failure_icon()
         super().changeEvent(event)
 
     def _show_drop_icon(self) -> None:
@@ -612,6 +708,7 @@ class NewJobPanel(QWidget):
         self.drop_label.setText(f"{name}\n{path_text(folder)}")
 
     def _mode_changed(self) -> None:
+        self.show_failure(None)
         recitation = self.recitation_button.isChecked()
         self._prefs.mode = "recitation" if recitation else "lecture"
         self._set_mode_visibility(recitation)
@@ -833,6 +930,7 @@ class NewJobPanel(QWidget):
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setFormat("")
             self.status_label.setVisible(False)
+            self.show_failure(None)
         self._refresh()
 
     def set_progress(
@@ -945,11 +1043,7 @@ def _file_filter(name: str, suffixes: list[str]) -> str:
     return f"{name} ({patterns});;{t('home.filter.all')} (*)"
 
 
-def _first_audio(urls) -> Path | None:
-    for url in urls:
-        if not url.isLocalFile():
-            continue
-        path = Path(url.toLocalFile())
-        if path.suffix.lower() in AUDIO_SUFFIXES:
-            return path
-    return None
+def _audio_files(urls) -> list[Path]:  # noqa: ANN001 - QUrls
+    """The local audio files among *urls*, in the order they were dropped."""
+    paths = (Path(url.toLocalFile()) for url in urls if url.isLocalFile())
+    return [path for path in paths if path.suffix.lower() in AUDIO_SUFFIXES]
