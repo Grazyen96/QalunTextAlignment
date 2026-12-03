@@ -360,7 +360,7 @@ def test_no_english_is_left_in_the_arabic_windows(
         if listing.item(i).data(Qt.ItemDataRole.UserRole) is not None
     )
     main.job_list._on_context_menu(listing.visualItemRect(job_row).center())
-    assert menus and len(menus[0]) == 2, "the job's context menu was not shown"
+    assert menus and len(menus[0]) == 5, "the job's context menu was not shown"
 
     fixture_words = set(_LATIN_WORD.findall(str(tmp_path)))
     fixture_words |= {"jobs", "lesson", "m4a", "recitation", "missing", "mp3", "m", "Hello"}
@@ -654,6 +654,20 @@ def test_the_header_and_the_form_column_mirror(qt_app, tmp_path, no_default_job_
     main.job_list.stop_reading()
     main.close()
     main.deleteLater()
+
+
+def test_the_ayah_steppers_mirror(qt_app, tmp_path, store) -> None:
+    from qurantext.gui.home.new_job import Stepper
+    from tests.qt_helpers import spin
+
+    stepper = Stepper()
+    try:
+        stepper.show()
+        spin(0)
+        assert stepper.layoutDirection() == RTL
+        assert stepper.minus_button.x() > stepper.spin.x() > stepper.plus_button.x()
+    finally:
+        stepper.deleteLater()
 
 
 def test_the_empty_state_cards_mirror(qt_app, tmp_path, no_default_job_dirs) -> None:

@@ -46,7 +46,15 @@ def test_every_icon_draws_at_every_size(qt_app, name) -> None:
     drawn = icons.icon(name)
     for size in (16, 20, 24):
         assert not drawn.pixmap(QSize(size, size)).isNull(), size
-        assert _colours(drawn.pixmap(QSize(size, size))), f"{name} drew nothing at {size}"
+        image = drawn.pixmap(QSize(size, size)).toImage()
+        # Half opaque, not 200: a lone 2 px line on the grid's half pixel (minus at
+        # 16 px) is drawn across two rows at about 170, which is still a mark.
+        inked = any(
+            image.pixelColor(x, y).alpha() >= 128
+            for y in range(image.height())
+            for x in range(image.width())
+        )
+        assert inked, f"{name} drew nothing at {size}"
 
 
 def test_the_role_sets_the_colour(qt_app) -> None:

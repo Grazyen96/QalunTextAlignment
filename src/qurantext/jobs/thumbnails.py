@@ -33,7 +33,7 @@ from qurantext.core.looks import Look, look_from_style
 from qurantext.core.video_common import cards_on_screen, validated_matches
 from qurantext.jobs.project import Project, job_settings
 
-__all__ = ["LONG_SIDE", "background_for", "cache_key", "thumbnail_for", "thumbnail_image"]
+__all__ = ["LONG_SIDE", "cache_key", "thumbnail_for", "thumbnail_image"]
 
 _log = logging.getLogger(__name__)
 
@@ -55,12 +55,6 @@ def cache_key(project: Project) -> str:
 def _look(project: Project):
     base_dir = project.path.parent if project.path is not None else None
     return look_from_style(project.style, base_dir=base_dir)
-
-
-def background_for(project: Project) -> tuple[int, int, int]:
-    """The look's frame colour, for the tile drawn when there is no picture."""
-    r, g, b, _a = _look(project).frame_bg
-    return (r, g, b)
 
 
 def _size(project: Project) -> tuple[int, int]:

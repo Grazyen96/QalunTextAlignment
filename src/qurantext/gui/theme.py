@@ -33,6 +33,7 @@ __all__ = [
     "apply_theme",
     "current_tokens",
     "font",
+    "mix",
     "palette",
     "resolve",
     "stylesheet",
@@ -43,6 +44,9 @@ MODES = ("system", "light", "dark")
 
 SP_4, SP_8, SP_12, SP_16, SP_24, SP_32 = 4, 8, 12, 16, 24, 32
 
+CHOSEN_SEGMENT_TINT = 0.12
+WAITING_PRIMARY_TINT = 0.06
+
 
 @dataclass(frozen=True, slots=True)
 class Tokens:
@@ -52,7 +56,8 @@ class Tokens:
     window: str  # the window background
     panel: str  # lists, tables, fields (QPalette.Base)
     raised: str  # cards and rows that sit on the window
-    border: str
+    border: str  # dividers, cards, the list's frame
+    control: str  # outlines of buttons and fields: >= 3:1 on the window and their fill
     text: str
     secondary: str  # detail lines, placeholders, disabled text
     accent: str  # primary buttons, selection, links, focus
@@ -66,6 +71,7 @@ LIGHT = Tokens(
     panel="#FFFFFF",
     raised="#FFFFFF",
     border="#C9C5BC",
+    control="#857F76",
     text="#1C1B1A",
     secondary="#5F5B55",
     accent="#2F5D8A",
@@ -79,6 +85,7 @@ DARK = Tokens(
     panel="#262523",
     raised="#2E2C29",
     border="#47443F",
+    control="#807A72",
     text="#ECE9E3",
     secondary="#A8A49C",
     accent="#7FB0E6",
@@ -131,6 +138,16 @@ def palette(tokens: Tokens) -> QPalette:
     return p
 
 
+def mix(top: str, bottom: str, amount: float) -> str:
+    """*top* laid over *bottom* at *amount* opacity, as ``#RRGGBB``: a tint of a surface."""
+    a, b = QColor(top), QColor(bottom)
+    channels = (
+        round(x * amount + y * (1 - amount))
+        for x, y in ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))
+    )
+    return "#{:02X}{:02X}{:02X}".format(*channels)
+
+
 def _shifted(hex_value: str, *, dark: bool, amount: int = 112) -> str:
     """*hex_value* a step lighter on a dark theme, darker on a light one (for hover)."""
     colour = QColor(hex_value)
@@ -142,9 +159,12 @@ def stylesheet(tokens: Tokens) -> str:
     t = tokens
     dark = t.name == "dark"
     hover_primary = _shifted(t.accent, dark=dark)
+    fill = t.raised if dark else t.panel
+    chosen = mix(t.accent, fill, CHOSEN_SEGMENT_TINT)
+    waiting = mix(t.accent, fill, WAITING_PRIMARY_TINT)
     return f"""
 QPushButton, QToolButton {{
-    border: 1px solid {t.border};
+    border: 1px solid {t.control};
     border-radius: 6px;
     padding: 5px 10px;
     background: palette(button);
@@ -158,8 +178,8 @@ QToolButton[autoRaise="true"] {{
 QPushButton:hover, QToolButton:hover {{ border-color: {t.accent}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {t.border}; }}
 QPushButton[segment="true"]:checked {{
-    background: {t.accent};
-    color: {t.on_accent};
+    background: {chosen};
+    color: {t.accent};
     border-color: {t.accent};
 }}
 QToolButton[swatch="true"]:checked {{
@@ -177,6 +197,7 @@ QPushButton[segment="true"]:checked:disabled, QToolButton[swatch="true"]:checked
 }}
 QPushButton[kbdfocus="true"], QToolButton[kbdfocus="true"] {{ outline: none; border: 2px solid {t.accent}; padding: 4px 9px; }}
 QToolButton[autoRaise="true"][kbdfocus="true"] {{ padding: 1px 3px; }}
+QToolButton[step="true"] {{ padding: 0; }}
 QPushButton[primary="true"] {{
     background: {t.accent};
     color: {t.on_accent};
@@ -187,10 +208,16 @@ QPushButton[primary="true"] {{
 QPushButton[primary="true"]:hover {{ background: {hover_primary}; }}
 QPushButton[primary="true"][kbdfocus="true"] {{ border: 2px solid {t.text}; padding: 5px 16px; }}
 QPushButton[primary="true"]:disabled {{
-    background: {t.panel};
+    background: {waiting};
     color: {t.secondary};
-    border: 1px solid {t.border};
+    border: 1px solid {t.accent};
     padding: 6px 17px;
+}}
+QPushButton[segment="true"]:checked[kbdfocus="true"] {{
+    background: {t.accent};
+    color: {t.on_accent};
+    border: 1px solid {t.accent};
+    padding: 5px 10px;
 }}
 QPushButton[row="true"] {{
     text-align: left;
@@ -237,6 +264,7 @@ QListWidget, QTableWidget, QScrollArea {{
     border-radius: 8px;
     background: {t.panel};
 }}
+QListWidget[kbdfocus="true"] {{ border: 2px solid {t.accent}; }}
 QScrollArea[frameShape="0"] {{ border: none; border-radius: 0; background: transparent; }}
 QHeaderView::section {{
     background: {t.window};
@@ -257,6 +285,7 @@ _FONT_ROLES = ("title", "section", "body", "secondary", "clock")
 def font(role: str) -> QFont:
     """The application font sized and weighted for *role*; KeyError for an unknown role.
 
+    ``secondary`` is the body font as it is.
     ``clock`` is the body font with tabular digits, so a running time does
     not jitter as the digits change (a Qt without ``QFont.setFeature``,
     before 6.7, gets the body font as it is).
@@ -273,8 +302,6 @@ def font(role: str) -> QFont:
     elif role == "section":
         base.setPointSizeF(size * 1.2)
         base.setWeight(QFont.Weight.DemiBold)
-    elif role == "secondary":
-        base.setPointSizeF(max(size - 1.0, 7.0))
     elif role == "clock" and hasattr(QFont, "setFeature") and hasattr(QFont, "Tag"):
         base.setFeature(QFont.Tag("tnum"), 1)
     return base

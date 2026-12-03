@@ -13,10 +13,12 @@ from qurantext.jobs.catalog import (
     NEEDS_REVIEW,
     RENDERED,
     REVIEWED,
+    SurahSpan,
     ayah_range,
     default_job_dirs,
     job_dirs_for,
     list_jobs,
+    surah_span,
 )
 from qurantext.jobs.project import Project, save_project
 from qurantext.utils.progress import CancelToken, JobCancelled
@@ -90,6 +92,24 @@ def test_one_ayah_reads_as_one_ayah_not_a_span() -> None:
     assert ayah_range([_card(25, 7, 7)]) == "25:7"
     assert ayah_range([_card(25, 7, 7), _card(25, 7, 7)]) == "25:7"
     assert ayah_range([_card(25, 7, 7), _card(26, 7, 7)]) == "25:7–26:7"
+
+
+def test_a_job_in_one_surah_names_it_and_the_ayat_it_reaches() -> None:
+    assert surah_span([_card(25, 7, 8), _card(25, 9, 11)]) == SurahSpan(25, 7, 11)
+    assert surah_span([_card(25, 30, 31), _card(25, 3, 3)]) == SurahSpan(25, 3, 31)
+    assert surah_span([_card(None, None, None, kind="preamble"), _card(1, 1, 7)]) == SurahSpan(
+        1, 1, 7
+    )
+    assert surah_span([_card(25, 77, 77), _card(26, 1, 3)]) is None
+    assert surah_span([]) is None
+
+
+def test_an_entry_carries_its_surah_only_when_every_card_shares_it(tmp_path) -> None:
+    _save(tmp_path, "one")
+    _save(tmp_path, "two", cards=[_card(25, 77, 77), _card(26, 1, 3)])
+    entries = {entry.name: entry for entry in list_jobs([tmp_path])}
+    assert entries["one"].surah == SurahSpan(25, 7, 11)
+    assert entries["two"].surah is None and entries["two"].ayah_range == "25:77–26:3"
 
 
 def test_a_malformed_card_marks_only_that_job_damaged(tmp_path) -> None:
@@ -284,6 +304,5 @@ def test_entries_carry_a_thumbnail_when_a_cache_is_given(tmp_path) -> None:
     entries = list_jobs([tmp_path], thumbnail_cache=tmp_path / "cache")
     assert len(entries) == 1
     assert entries[0].thumbnail is not None and entries[0].thumbnail.is_file()
-    assert entries[0].background is not None
     plain = list_jobs([tmp_path])
-    assert plain[0].thumbnail is None and plain[0].background is not None
+    assert plain[0].thumbnail is None

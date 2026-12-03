@@ -42,7 +42,7 @@ NAMES = frozenset(
         "chevron-left", "mic", "book-open", "pencil", "link", "qr-code",
         "settings", "circle-question-mark", "upload", "file-music", "circle-alert",
         "triangle-alert", "zoom-in", "zoom-out", "crosshair", "maximize-2",
-        "keyboard", "info",
+        "keyboard", "info", "minus", "plus",
     }
 )  # fmt: skip
 

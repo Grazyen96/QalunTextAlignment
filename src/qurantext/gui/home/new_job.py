@@ -14,11 +14,14 @@ stops it". The home window listens to ``start_requested``/
 from __future__ import annotations
 
 import html
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPalette
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -36,20 +39,25 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qurantext.config.paths import QURAN_DB_PATH
+from qurantext.config.paths import QURAN_DB_PATH, user_log_dir
 from qurantext.config.settings import VIDEO_PRESETS, env_dir, get_settings
 from qurantext.core.subtitles import SUBTITLE_FORMATS
+from qurantext.core.video_common import get_audio_duration
 from qurantext.data.quran_db import ensure_quran_db, list_surahs
 from qurantext.gui import disclosure, theme
+from qurantext.gui.files import open_folder
+from qurantext.gui.focus import KBDFOCUS
 from qurantext.gui.i18n import path_text, plain_title, t, tn
 from qurantext.gui.icons import icon, set_icon
 from qurantext.gui.jobs import JobSpec
 from qurantext.gui.prefs import Prefs
+from qurantext.gui.review.background import BackgroundJobs
 from qurantext.gui.surahs import fill_studied_surah_box, select_studied_surah
-from qurantext.gui.widgets import Card, SectionHeader, make_primary
+from qurantext.gui.widgets import Card, SectionHeader, attention_icon, make_primary
 from qurantext.jobs.project import SUBTITLE_CHOICES
+from qurantext.services import model_store
 
-__all__ = ["AUDIO_SUFFIXES", "NewJobPanel"]
+__all__ = ["AUDIO_SUFFIXES", "JobSummary", "NewJobPanel"]
 
 AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".mp4", ".mkv"}
 
@@ -66,14 +74,56 @@ _SUBTITLE_KEYS = {
     "both": "home.subtitles.both",
 }
 _DROP_ZONE_HEIGHT = 112
-_COLUMN_WIDTH = 560
+_STEP_BUTTON_PX = 28
+_COLUMN_WIDTH = 720
 _DROP_ICON_SIZE = 24
+_FAILURE_ICON_SIZE = 20
 
 _FORMAT_KEYS = {
     "srt": "format.srt",
     "vtt": "format.vtt",
     "ass": "format.ass",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class JobSummary:
+    """What Start will do, said above it once there is a file: facts, never a time estimate.
+
+    *scope* is the surah and ayat already in words (``الفاتحة 1–7``), or None
+    for a lecture left to detect its surah. *duration* is the audio's length
+    in seconds, None when it could not be read. *download_mb* is the speech
+    model still to download, None when it is there or the job does not use it.
+    """
+
+    mode: str
+    scope: str | None
+    duration: float | None
+    engine: str
+    download_mb: int | None
+
+    def lines(self) -> tuple[str, ...]:
+        recitation = self.mode == "recitation"
+        parts = [t("home.mode.recitation") if recitation else t("home.mode.lecture")]
+        if self.scope:
+            parts.append(self.scope)
+        if self.duration is not None:
+            parts.append(_audio_length(self.duration))
+        online = self.engine == "whisperx"
+        parts.append(t("home.summary.whisperx") if online else t("home.summary.local"))
+        first = " · ".join(parts)
+        if self.download_mb is None:
+            return (first,)
+        return (first, t("home.summary.download", mb=self.download_mb))
+
+
+def _audio_length(seconds: float) -> str:
+    if seconds < 60:
+        return t("home.summary.audio.short")
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return tn("home.summary.audio.minutes", minutes)
+    return t("home.summary.audio.hours", hours=minutes // 60, minutes=minutes % 60)
 
 
 class NewJobPanel(QWidget):
@@ -85,6 +135,8 @@ class NewJobPanel(QWidget):
     cancel_requested = Signal()
     #: The engine note's link was followed: the window opens Settings.
     settings_requested = Signal()
+    #: Several audio files were dropped at once and the first was kept; carries how many.
+    several_audio_dropped = Signal(int)
 
     def __init__(
         self,
@@ -99,8 +151,12 @@ class NewJobPanel(QWidget):
         self._quran_default = quran_default
         self._db_path = db_path
         self._audio: Path | None = None
+        self._duration: float | None = None
+        self._surah_names: dict[int, str] = {}
+        self._probes = BackgroundJobs(self)
         self._restoring_range = False
         self._running = False
+        self._failure: str | None = None
         self.setAcceptDrops(True)
 
         self.format_boxes: dict[str, QCheckBox] = {}
@@ -112,12 +168,11 @@ class NewJobPanel(QWidget):
         self._refresh()
 
     def _build(self) -> None:
-        outer = QHBoxLayout(self)
+        self._outer = outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.column = QWidget()
         self.column.setMaximumWidth(_COLUMN_WIDTH)
         outer.addWidget(self.column, 1)
-        outer.addStretch(0)
         layout = QVBoxLayout(self.column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.SP_12)
@@ -154,9 +209,11 @@ class NewJobPanel(QWidget):
         self.recitation_button.setCheckable(True)
         self.lecture_button = QPushButton(t("home.mode.lecture"))
         self.lecture_button.setCheckable(True)
-        for button, name in ((self.recitation_button, "mic"), (self.lecture_button, "book-open")):
+        self._segment_icons = {self.recitation_button: "mic", self.lecture_button: "book-open"}
+        for button in self._segment_icons:
             button.setProperty("segment", True)
-            set_icon(button, name, size=16, on_role="on_accent")
+            button.installEventFilter(self)
+            self._show_segment_icon(button)
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
         self._mode_group.addButton(self.recitation_button)
@@ -188,10 +245,10 @@ class NewJobPanel(QWidget):
 
         range_row = QHBoxLayout()
         range_row.setContentsMargins(0, 0, 0, 0)
-        self.from_spin = QSpinBox()
-        self.from_spin.setMinimum(1)
-        self.to_spin = QSpinBox()
-        self.to_spin.setMinimum(1)
+        self.from_stepper = Stepper()
+        self.to_stepper = Stepper()
+        self.from_spin = self.from_stepper.spin
+        self.to_spin = self.to_stepper.spin
         self.from_spin.valueChanged.connect(self._range_changed)
         self.to_spin.valueChanged.connect(self._range_changed)
         self.range_from_label = QLabel(t("home.range_from"))
@@ -199,9 +256,10 @@ class NewJobPanel(QWidget):
         self.range_to_label = QLabel(t("home.range_to"))
         self.range_to_label.setBuddy(self.to_spin)
         range_row.addWidget(self.range_from_label)
-        range_row.addWidget(self.from_spin)
+        range_row.addWidget(self.from_stepper)
+        range_row.addSpacing(theme.SP_8)
         range_row.addWidget(self.range_to_label)
-        range_row.addWidget(self.to_spin)
+        range_row.addWidget(self.to_stepper)
         range_row.addStretch(1)
         self.range_widget = QWidget()
         self.range_widget.setLayout(range_row)
@@ -267,6 +325,11 @@ class NewJobPanel(QWidget):
         )
         self.engine_note.linkActivated.connect(lambda _link: self.settings_requested.emit())
         self.engine_note.setVisible(False)
+
+        self.summary_label = QLabel()
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setVisible(False)
+        layout.addWidget(self.summary_label)
         layout.addWidget(self.engine_note)
 
         start_row = QHBoxLayout()
@@ -291,6 +354,8 @@ class NewJobPanel(QWidget):
         self.problem_label.setWordWrap(True)
         self.problem_label.setFont(theme.font("secondary"))
         layout.addWidget(self.problem_label)
+        self._build_failure_panel()
+        layout.addWidget(self.failure_panel)
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
@@ -298,6 +363,81 @@ class NewJobPanel(QWidget):
         layout.addWidget(self.status_label)
         layout.addStretch(1)
         self._align_label_columns()
+
+    def _build_failure_panel(self) -> None:
+        self.failure_panel = Card()
+        body = self.failure_panel.body
+        body.setContentsMargins(theme.SP_12, theme.SP_12, theme.SP_12, theme.SP_12)
+        heading_row = QHBoxLayout()
+        heading_row.setSpacing(theme.SP_8)
+        self.failure_icon = QLabel()
+        self.failure_icon.setFixedSize(QSize(_FAILURE_ICON_SIZE, _FAILURE_ICON_SIZE))
+        heading_row.addWidget(self.failure_icon)
+        self.failure_heading = QLabel(t("home.failure.heading"))
+        bold = self.failure_heading.font()
+        bold.setBold(True)
+        self.failure_heading.setFont(bold)
+        heading_row.addWidget(self.failure_heading, 1)
+        body.addLayout(heading_row)
+        edge = Qt.AlignmentFlag.AlignRight if self.isRightToLeft() else Qt.AlignmentFlag.AlignLeft
+        self.failure_details = QLabel()
+        self.failure_details.setTextFormat(Qt.TextFormat.PlainText)
+        self.failure_details.setWordWrap(True)
+        # The details are the job's own words, English in either language: pinned to
+        # the edge the panel reads from rather than to the edge their letters start at.
+        self.failure_details.setAlignment(edge | Qt.AlignmentFlag.AlignAbsolute)
+        self.failure_details.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        self.failure_details.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.failure_details.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        body.addWidget(self.failure_details)
+        buttons = QHBoxLayout()
+        self.retry_button = QPushButton(t("home.failure.retry"))
+        set_icon(self.retry_button, "refresh-cw", size=16)
+        self.retry_button.clicked.connect(self._retry)
+        self.log_button = QPushButton(t("home.open_log_folder"))
+        set_icon(self.log_button, "folder-open", size=16)
+        self.log_button.clicked.connect(self._open_log_folder)
+        buttons.addWidget(self.retry_button)
+        buttons.addWidget(self.log_button)
+        buttons.addStretch(1)
+        body.addLayout(buttons)
+        self.log_failed_label = QLabel()
+        self.log_failed_label.setWordWrap(True)
+        self.log_failed_label.setVisible(False)
+        body.addWidget(self.log_failed_label)
+        self.failure_panel.setVisible(False)
+        self._show_failure_icon()
+
+    @property
+    def failure(self) -> str | None:
+        """What the failed job shown under Start said, or None."""
+        return self._failure
+
+    def show_failure(self, details: str | None) -> None:
+        """Show what a failed job said under Start until a job starts or the audio or mode changes."""
+        self._failure = details
+        self.failure_details.setText(details or "")
+        self.log_failed_label.setVisible(False)
+        self.failure_panel.setVisible(details is not None)
+
+    def _retry(self) -> None:
+        self.start_requested.emit(self.spec())
+
+    def _open_log_folder(self) -> None:
+        folder = user_log_dir()
+        opened = open_folder(folder)
+        self.log_failed_label.setText(
+            "" if opened else t("home.open_log_failed", path=path_text(folder))
+        )
+        self.log_failed_label.setVisible(not opened)
+
+    def _show_failure_icon(self) -> None:
+        self.failure_icon.setPixmap(
+            attention_icon("triangle-alert", _FAILURE_ICON_SIZE, self.failure_icon)
+        )
 
     def _align_label_columns(self) -> None:
         """Give the two forms one label column, so "More options" lines up with the form above.
@@ -416,9 +556,8 @@ class NewJobPanel(QWidget):
             return
 
         self.surah_box.setEnabled(not self._running)
-        fill_studied_surah_box(
-            self.studied_surah_box, {int(s["surah_num"]): str(s["name"]) for s in surahs}
-        )
+        self._surah_names = {int(s["surah_num"]): str(s["name"]) for s in surahs}
+        fill_studied_surah_box(self.studied_surah_box, self._surah_names)
         for surah in surahs:
             self.surah_box.addItem(
                 tn(
@@ -432,7 +571,7 @@ class NewJobPanel(QWidget):
         self._surah_changed()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802 — Qt's name
-        if _first_audio(event.mimeData().urls()) is not None:
+        if _audio_files(event.mimeData().urls()):
             event.acceptProposedAction()
             self._set_drag_over(True)
 
@@ -442,10 +581,12 @@ class NewJobPanel(QWidget):
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802 — Qt's name
         self._set_drag_over(False)
-        path = _first_audio(event.mimeData().urls())
-        if path is not None:
-            self.set_audio(path)
+        files = _audio_files(event.mimeData().urls())
+        if files:
+            self.set_audio(files[0])
             event.acceptProposedAction()
+        if len(files) > 1:
+            self.several_audio_dropped.emit(len(files))
 
     def _set_drag_over(self, over: bool) -> None:
         """Light the zone while an accepted drag is over it; the stylesheet reads the property."""
@@ -470,20 +611,59 @@ class NewJobPanel(QWidget):
         return self._audio
 
     def set_audio(self, path: Path) -> None:
-        """Set the chosen audio file; used by the dialog, and by drops."""
+        """Set the chosen audio file; used by the dialog, and by drops.
+
+        Its length is read on a worker thread (ffprobe can take a moment on a
+        slow drive); the summary says it once it is known, and leaves it out
+        when it cannot be read.
+        """
+        if path != self._audio:
+            self._duration = None
+            self.show_failure(None)
+            self._probes.start(
+                partial(_audio_seconds, path),
+                on_finished=self._on_duration,
+                on_failed=lambda _message: None,
+            )
         self._audio = path
         self.drop_label.setToolTip(path_text(path))
         self._show_audio_lines()
         self._refresh()
 
+    def _on_duration(self, measured: tuple[Path, float | None]) -> None:
+        path, seconds = measured
+        if path == self._audio:
+            self._duration = seconds
+            self._refresh()
+
+    def stop_probing(self) -> None:
+        """Let go of a length still being read; for whoever is about to drop this panel."""
+        self._probes.stop(wait_ms=0)
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 — Qt's name
         if watched is self.drop_label and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self._show_audio_lines()
+        elif (
+            event.type() == QEvent.Type.DynamicPropertyChange
+            and event.propertyName().data() == KBDFOCUS.encode()
+            and watched in self._segment_icons
+        ):
+            self._show_segment_icon(watched)
         return super().eventFilter(watched, event)
+
+    def _show_segment_icon(self, button: QPushButton) -> None:
+        on_role = "on_accent" if button.property(KBDFOCUS) else "accent"
+        set_icon(button, self._segment_icons[button], size=16, on_role=on_role)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001 — Qt's name
+        side = max(0, (event.size().width() - _COLUMN_WIDTH) // 2)
+        self._outer.setContentsMargins(side, 0, side, 0)
+        super().resizeEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 — Qt's name
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._show_drop_icon()
+            self._show_failure_icon()
         super().changeEvent(event)
 
     def _show_drop_icon(self) -> None:
@@ -512,6 +692,7 @@ class NewJobPanel(QWidget):
         self.drop_label.setText(f"{name}\n{path_text(folder)}")
 
     def _mode_changed(self) -> None:
+        self.show_failure(None)
         recitation = self.recitation_button.isChecked()
         self._prefs.mode = "recitation" if recitation else "lecture"
         self._set_mode_visibility(recitation)
@@ -537,6 +718,7 @@ class NewJobPanel(QWidget):
         if self._restoring_range:
             return
         self._prefs.lecture_surah = self.studied_surah_box.currentData()
+        self._refresh()
 
     def _surah_changed(self) -> None:
         surah = self.surah_box.currentData()
@@ -545,6 +727,8 @@ class NewJobPanel(QWidget):
             spin.setMaximum(count)
         self.from_spin.setValue(1)
         self.to_spin.setValue(count)
+        for stepper in (self.from_stepper, self.to_stepper):
+            stepper.sync()
         self._remember_range()
         self._refresh()
 
@@ -599,7 +783,7 @@ class NewJobPanel(QWidget):
         if self._prefs.engine != "whisperx":
             self.engine_note.setVisible(False)
             return
-        parts = [html.escape(t("home.engine.note"))]
+        parts = [] if self._audio is not None else [html.escape(t("home.engine.note"))]
         if _token_missing():
             parts.append(html.escape(t("home.engine.no_token", folder=path_text(env_dir()))))
         parts.append(f'<a href="settings">{html.escape(t("home.engine.change"))}</a>')
@@ -671,6 +855,37 @@ class NewJobPanel(QWidget):
         self.problem_label.setText(t(problem) if problem else "")
         self.problem_label.setVisible(problem is not None and not self._running)
         self.start_button.setEnabled(problem is None)
+        self.retry_button.setEnabled(problem is None)
+        summary = self.summary()
+        self.summary_label.setText("\n".join(summary.lines()) if summary else "")
+        self.summary_label.setVisible(summary is not None)
+        self._show_engine_note()
+
+    def summary(self) -> JobSummary | None:
+        """What Start would do with the file chosen; None before there is one."""
+        if self._audio is None:
+            return None
+        engine = self._prefs.engine
+        local = engine != "whisperx"
+        missing = local and not model_store.is_installed(model_store.LOCAL_MODEL)
+        return JobSummary(
+            mode="recitation" if self.recitation_button.isChecked() else "lecture",
+            scope=self._scope(),
+            duration=self._duration,
+            engine=engine,
+            download_mb=model_store.LOCAL_MODEL.download_mb if missing else None,
+        )
+
+    def _scope(self) -> str | None:
+        if self.recitation_button.isChecked():
+            surah = self.surah_box.currentData()
+            if not surah:
+                return None
+            first, last = self.from_spin.value(), self.to_spin.value()
+            ayat = str(first) if first == last else f"{first}–{last}"
+            return t("home.surah_span", surah=surah["name"], ayat=ayat)
+        studied = self.studied_surah_box.currentData()
+        return self._surah_names.get(studied) if studied is not None else None
 
     def set_running(self, running: bool) -> None:
         """Disable every input and put the bar and Cancel where Start stood while a job runs."""
@@ -697,6 +912,7 @@ class NewJobPanel(QWidget):
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setFormat("")
             self.status_label.setVisible(False)
+            self.show_failure(None)
         self._refresh()
 
     def set_progress(
@@ -732,6 +948,55 @@ class NewJobPanel(QWidget):
         self.status_label.setVisible(bool(text))
 
 
+class Stepper(QWidget):
+    """A spin box between a − and a + big enough to hit; its keys and wheel step it as before."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(theme.SP_4)
+        self.spin = QSpinBox()
+        self.spin.setMinimum(1)
+        self.spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.spin.setMinimumHeight(_STEP_BUTTON_PX)
+        self.minus_button = self._button("minus", t("home.range.previous"), self.spin.stepDown)
+        self.plus_button = self._button("plus", t("home.range.next"), self.spin.stepUp)
+        row.addWidget(self.minus_button)
+        row.addWidget(self.spin)
+        row.addWidget(self.plus_button)
+        self.spin.valueChanged.connect(self.sync)
+        self.sync()
+
+    @staticmethod
+    def _button(icon_name: str, tip: str, step) -> QToolButton:  # noqa: ANN001 - a bound method
+        button = QToolButton()
+        button.setProperty("step", True)
+        button.setFixedSize(_STEP_BUTTON_PX, _STEP_BUTTON_PX)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setAutoRepeat(True)
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        set_icon(button, icon_name, size=20)
+        button.clicked.connect(step)
+        return button
+
+    def sync(self) -> None:
+        """Offer − and + only while the box can still step that way (its range may have changed)."""
+        self.minus_button.setEnabled(self.spin.value() > self.spin.minimum())
+        self.plus_button.setEnabled(self.spin.value() < self.spin.maximum())
+
+
+def _audio_seconds(path: Path, *, progress=None, cancel=None) -> tuple[Path, float | None]:
+    if not path.is_file():
+        return path, None
+    try:
+        return path, get_audio_duration(path)
+    except Exception:
+        return path, None
+
+
 def _token_missing() -> bool:
     """True when no Replicate token is set; False when the settings cannot be read.
 
@@ -750,11 +1015,6 @@ def _file_filter(name: str, suffixes: list[str]) -> str:
     return f"{name} ({patterns});;{t('home.filter.all')} (*)"
 
 
-def _first_audio(urls) -> Path | None:
-    for url in urls:
-        if not url.isLocalFile():
-            continue
-        path = Path(url.toLocalFile())
-        if path.suffix.lower() in AUDIO_SUFFIXES:
-            return path
-    return None
+def _audio_files(urls) -> list[Path]:  # noqa: ANN001 - QUrls
+    paths = (Path(url.toLocalFile()) for url in urls if url.isLocalFile())
+    return [path for path in paths if path.suffix.lower() in AUDIO_SUFFIXES]

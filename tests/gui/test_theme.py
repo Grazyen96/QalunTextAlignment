@@ -43,6 +43,30 @@ def test_the_border_is_visible(tokens) -> None:
 
 
 @pytest.mark.parametrize("tokens", THEMES, ids=IDS)
+def test_a_control_s_outline_reads_on_the_window_and_on_its_own_fill(tokens) -> None:
+    """WCAG 1.4.11: what can be pressed or typed in shows its edge at 3:1 or more."""
+    palette = theme.palette(tokens)
+    fills = {
+        "window": palette.color(QPalette.ColorRole.Window),
+        "button": palette.color(QPalette.ColorRole.Button),
+        "field": palette.color(QPalette.ColorRole.Base),
+    }
+    for name, fill in fills.items():
+        assert contrast(_c(tokens.control), fill) >= 3.0, (tokens.name, name)
+    sheet = theme.stylesheet(tokens)
+    assert _rule(sheet, "QPushButton, QToolButton")["border"] == f"1px solid {tokens.control}"
+    assert tokens.border in _rule(sheet, 'QFrame[card="true"]')["border"]
+    assert tokens.border in _rule(sheet, "QListWidget, QTableWidget, QScrollArea")["border"]
+
+
+@pytest.mark.parametrize("tokens", THEMES, ids=IDS)
+def test_the_job_list_shows_keyboard_focus(tokens) -> None:
+    rule = _rule(theme.stylesheet(tokens), 'QListWidget[kbdfocus="true"]')
+    assert rule["border"] == f"2px solid {tokens.accent}"
+    assert contrast(_c(tokens.accent), _c(tokens.panel)) >= 3.0
+
+
+@pytest.mark.parametrize("tokens", THEMES, ids=IDS)
 def test_the_fixed_colours_still_read_on_the_new_surfaces(tokens) -> None:
     palette = theme.palette(tokens)
     amber = warning_color(palette)
@@ -142,7 +166,8 @@ def test_only_segments_are_filled_when_checked(tokens) -> None:
     """A disclosure says open by its chevron; a checked swatch says chosen by its ring and name."""
     sheet = theme.stylesheet(tokens)
     rule = _rule(sheet, 'QPushButton[segment="true"]:checked')
-    assert rule["background"] == tokens.accent and rule["color"] == tokens.on_accent
+    assert rule["background"] != tokens.accent and rule["color"] == tokens.accent
+    assert rule["border-color"] == tokens.accent
     assert _measured(rule) >= 4.5
     swatch = _rule(sheet, 'QToolButton[swatch="true"]:checked')
     assert swatch["background"] == "transparent" and swatch["color"] == tokens.accent
@@ -185,7 +210,7 @@ def test_tokens_are_found_by_name() -> None:
 def test_fonts_follow_the_scale(qt_app) -> None:
     body = theme.font("body")
     assert theme.font("title").pointSizeF() > theme.font("section").pointSizeF() > body.pointSizeF()
-    assert theme.font("secondary").pointSizeF() < body.pointSizeF()
+    assert theme.font("secondary").pointSizeF() == body.pointSizeF(), "told apart by colour"
     assert theme.font("section").weight() == QFont.Weight.DemiBold
     assert theme.font("clock").pointSizeF() == body.pointSizeF()
     if hasattr(QFont, "setFeature") and hasattr(QFont, "Tag"):
@@ -578,3 +603,12 @@ def test_every_colour_added_since_phase_a_reads_on_its_surfaces(tokens) -> None:
     for name, colour, on, floor in checks:
         for surface, value in on.items():
             assert contrast(_c(colour), _c(value)) >= floor, (tokens.name, name, surface)
+
+
+@pytest.mark.parametrize("tokens", THEMES, ids=IDS)
+def test_keyboard_focus_on_the_chosen_segment_changes_its_whole_face_by_3_to_1(tokens) -> None:
+    sheet = theme.stylesheet(tokens)
+    chosen = _rule(sheet, 'QPushButton[segment="true"]:checked')
+    focused = _rule(sheet, 'QPushButton[segment="true"]:checked[kbdfocus="true"]')
+    assert contrast(_c(focused["background"]), _c(chosen["background"])) >= 3.0
+    assert _measured(focused) >= 4.5

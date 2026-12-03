@@ -148,7 +148,12 @@ def no_basmala(monkeypatch):
 
 
 @pytest.fixture()
-def no_default_job_dirs(monkeypatch, tmp_path_factory):
+def rows_titled_by_file(monkeypatch):
+    monkeypatch.setattr("qurantext.gui.home.job_list.stored_surah_names", lambda: {})
+
+
+@pytest.fixture()
+def no_default_job_dirs(monkeypatch, tmp_path_factory, rows_titled_by_file):
     """Keep the job list away from the checkout's real ``output/`` folders.
 
     ``JobListPanel`` (and so ``MainWindow``) scans ``catalog.default_job_dirs()``

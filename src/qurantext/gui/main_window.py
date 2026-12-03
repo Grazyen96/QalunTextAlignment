@@ -12,18 +12,20 @@ review windows it opens — one per project.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtGui import QCloseEvent, QColor, QDesktopServices, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
     QMessageBox,
     QSplitter,
+    QSplitterHandle,
     QVBoxLayout,
     QWidget,
 )
@@ -51,7 +53,9 @@ from qurantext.utils.progress import CancelToken, ProgressCallback, ProgressEven
 __all__ = ["GUIDE_URL", "MainWindow"]
 
 _JOB_LIST_WIDTH = 300
+_HANDLE_WIDTH = 25
 _WINDOW_SIZE = (1024, 680)
+_CONFIRM_STOP_AFTER_S = 30
 _KNOWN_STAGES = frozenset(
     {
         "download",
@@ -151,6 +155,7 @@ class MainWindow(QMainWindow):
         self._jobs = BackgroundJobs(self)
         self._closing = False
         self._running_spec: JobSpec | None = None
+        self._started_at: float | None = None
         self._ending: _Said | None = None
         self._stage: str | None = None
         self._status: _Said | None = None
@@ -159,6 +164,11 @@ class MainWindow(QMainWindow):
 
         self.resize(*_WINDOW_SIZE)
         self._build()
+        refresh = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        refresh.activated.connect(self._refresh_jobs)
+
+    def _refresh_jobs(self) -> None:
+        self.job_list.refresh()
 
     def _build(self) -> None:
         self.job_list = JobListPanel(self._prefs)
@@ -169,8 +179,12 @@ class MainWindow(QMainWindow):
         self.new_job = NewJobPanel(self._prefs, quran_default=_default_quran_file())
         self.new_job.start_requested.connect(self._start)
         self.new_job.cancel_requested.connect(self._request_cancel)
+        self.new_job.several_audio_dropped.connect(
+            lambda count: self._say(_Said("home.drop.first_of", count=count))
+        )
 
-        self._splitter = splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._splitter = splitter = _DividerSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(_HANDLE_WIDTH)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self.job_list)
         splitter.addWidget(self.new_job)
@@ -216,15 +230,18 @@ class MainWindow(QMainWindow):
         if self._language_busy():
             return False
         audio = self.new_job.audio_path
+        failure = self.new_job.failure
         sizes = self._splitter.sizes()
         apply_language(QApplication.instance(), code)
         self._prefs.language = code
         self.setWindowTitle(plain_title(t("app.title")))
         self.job_list.stop_reading()
+        self.new_job.stop_probing()
         self._build()
         self._splitter.setSizes(sizes)
         if audio is not None:
             self.new_job.set_audio(audio)
+        self.new_job.show_failure(failure)
         if self._status is not None:
             self._status = self._status.without_raw()
             self.new_job.show_status(self._status.text() if self._status else "")
@@ -325,6 +342,7 @@ class MainWindow(QMainWindow):
             return
 
         self._running_spec = spec
+        self._started_at = time.monotonic()
         self._ending = None
         self._stage = None
         self._holding = False
@@ -347,9 +365,37 @@ class MainWindow(QMainWindow):
         )
 
     def _request_cancel(self) -> None:
+        if self._cancel is None or not self._stop_confirmed():
+            return
+        # The box runs the event loop: the job may have ended while it was open.
         if self._cancel is not None:
             self._cancel.cancel()
             self._answer(_Said("home.progress.stopping"))
+
+    def _stop_confirmed(self) -> bool:
+        if self._started_at is None:
+            return True
+        ran = time.monotonic() - self._started_at
+        if ran < _CONFIRM_STOP_AFTER_S:
+            return True
+        minutes = int(ran // 60)
+        body = (
+            tn("home.stop.ran.minutes", minutes)
+            if minutes
+            else tn("home.stop.ran.seconds", int(ran))
+        )
+        box = QMessageBox(
+            QMessageBox.Icon.Question, plain_title(t("home.stop.title")), body, parent=self
+        )
+        keep = box.addButton(t("home.stop.keep"), QMessageBox.ButtonRole.RejectRole)
+        stop = box.addButton(t("home.stop.stop"), QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        try:
+            box.exec()
+            return box.clickedButton() is stop
+        finally:
+            box.deleteLater()
 
     def _on_progress(self, event: ProgressEvent) -> None:
         """Say how the job is going, in the window's words only.
@@ -448,10 +494,9 @@ class MainWindow(QMainWindow):
         self._remember_matched_output()
         if self._closing:
             return
-        said = _Said("home.failed", {"details": message})
-        self._ending = said
+        self._ending = None
         self._list_a_half_done_job()
-        QMessageBox.warning(self, plain_title(t("home.failed.title")), said.text())
+        self.new_job.show_failure(message)
 
     def _on_cancelled(self) -> None:
         self._remember_matched_output()
@@ -492,10 +537,12 @@ class MainWindow(QMainWindow):
             self._running_spec = None
             self._jobs.stop()
             self.job_list.stop_reading()
+            self.new_job.stop_probing()
             QApplication.quit()
             return
         self._cancel = None
         self._running_spec = None
+        self._started_at = None
         self._holding = False
         self.job_list.set_running("", None)
         self.new_job.set_running(False)
@@ -601,7 +648,34 @@ class MainWindow(QMainWindow):
             return
         self._jobs.stop()
         self.job_list.stop_reading()
+        self.new_job.stop_probing()
         super().closeEvent(event)
+
+
+class _Divider(QSplitterHandle):
+    def __init__(self, orientation, parent) -> None:  # noqa: ANN001 - Qt types
+        super().__init__(orientation, parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def event(self, event: QEvent) -> bool:  # noqa: A003 - Qt override
+        if event.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverLeave):
+            self.update()
+        return super().event(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802, ANN001 - Qt override
+        tokens = current_tokens()
+        colour = QColor(tokens.accent if self.underMouse() else tokens.border)
+        painter = QPainter(self)
+        if self.orientation() == Qt.Orientation.Horizontal:
+            painter.fillRect(self.width() // 2, 0, 1, self.height(), colour)
+        else:
+            painter.fillRect(0, self.height() // 2, self.width(), 1, colour)
+        painter.end()
+
+
+class _DividerSplitter(QSplitter):
+    def createHandle(self) -> QSplitterHandle:  # noqa: N802 - Qt override
+        return _Divider(self.orientation(), self)
 
 
 def _raise(window: QWidget) -> None:

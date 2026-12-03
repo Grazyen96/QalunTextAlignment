@@ -136,28 +136,41 @@ app's icon and name, then a sun/moon button that switches the theme, the
 **Settings** gear and **Help**, which opens the [user guide](USER_GUIDE.md).
 
 **The job list.** Each job is a card: a small picture of its first card at the
-job's own look, its name (shortened in the middle when it is long; the whole
-name shows on hover), a chip saying where it stands — needs review, reviewed,
-rendered, changed since the last render, or damaged (with the error shown on
-double-click) — whether it is a recitation or a lecture with how much of the
-Quran it covers, and the day it was last saved. Double-clicking a card opens it
+job's own look (an accent tile with the kind's icon until there is one), its
+title, a chip saying where it stands — ready to review, reviewed, rendered,
+changed since the last render, or damaged (with the error shown on
+double-click) — a detail line and the day it was last saved. When every card is
+in one surah the title is that surah and its ayat, and the detail line names the
+recording and the kind; otherwise the title is the recording's name (shortened
+in the middle when it is long; the whole name shows on hover) and the detail
+line says the kind and how much of the Quran it covers. Double-clicking a card opens it
 for review; Open, Show in folder and Remove from list sit under the list (and
 in the right-click menu). Remove from list only hides a job: nothing on disk is
 touched, so it costs nothing to undo. The list follows its folders, so a job
-that appears, goes or is renamed shows without pressing Refresh. Before there
+that appears, goes or is renamed shows by itself; Refresh is in the list's
+right-click menu, and F5 does the same. Before there
 is any job, the list says who the app is for and offers a card for each kind
 of job, recitation or lecture; choosing one sets the form to it.
 
-**Starting a job.** Drop an audio file, say whether it is a recitation or a
+**Starting a job.** Drop an audio file (drop several and the first is used, which
+the line under the form says), say whether it is a recitation or a
 lecture, pick the surah (and, for a recitation, its first and last ayah:
 a recitation has no automatic detection in the window), choose a video size,
-and press Start. For a lecture, the surah is the one it studies: the video's
+and press Start matching. Once a file is chosen, a line above the button sums
+up the job: the kind, the surah and ayat, the recording's length (left out when
+it cannot be read), and whether it is transcribed on this computer or uploaded
+to WhisperX, with a second line when the speech model still has to be
+downloaded. For a lecture, the surah is the one it studies: the video's
 ayah card shows only that surah, and ayat quoted from other surahs stay in the
 subtitles. Leave it on "Detect automatically" and the surah heard the longest
 is used; the review window can change it later ("Surah on the cards").
 Matching the same recording again keeps a surah chosen earlier unless you pick
 another one, as it keeps the video's look. Progress and remaining time show as
-it runs, Cancel stops it, and a cancelled job leaves nothing behind. The first
+it runs, Cancel stops it, and a cancelled job leaves nothing behind; once a job
+has run for half a minute, Cancel first asks, and Escape keeps it going. A job
+that stops with an error says so under the button, with the error's own words
+to copy, Try again (the form as it stands now) and Open log folder; the note goes when a
+new job starts or the recording or its kind changes. The first
 job transcribed on this computer downloads the speech model once (about
 110 MB), shown as its own stage. Matching done, the review opens automatically
 so corrections happen before anything is rendered.

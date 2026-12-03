@@ -8,7 +8,7 @@ were. The rest are small containers the stylesheet knows by a property.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -24,7 +24,15 @@ from qurantext.gui import theme
 from qurantext.gui.colors import warning_color
 from qurantext.gui.icons import icon
 
-__all__ = ["CHIP_KINDS", "Card", "SectionHeader", "StatusChip", "make_primary", "repolish"]
+__all__ = [
+    "CHIP_KINDS",
+    "Card",
+    "SectionHeader",
+    "StatusChip",
+    "attention_icon",
+    "make_primary",
+    "repolish",
+]
 
 CHIP_KINDS = ("attention", "accent", "neutral")
 
@@ -175,15 +183,25 @@ class StatusChip(QFrame):
         if self._icon_name is None:
             self.icon_label.hide()
             return
-        role = {"attention": "text", "accent": "accent", "neutral": "secondary"}[self._kind]
-        ratio = self.icon_label.devicePixelRatioF()
-        pixmap = icon(self._icon_name, role).pixmap(QSize(16, 16), ratio)
         if self._kind == "attention":
-            # The copy keeps the ratio, and the painter works in its logical pixels.
-            pixmap = pixmap.copy()
-            painter = QPainter(pixmap)
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-            painter.fillRect(QRectF(QPointF(0, 0), pixmap.deviceIndependentSize()), self._colour())
-            painter.end()
+            pixmap = attention_icon(self._icon_name, 16, self.icon_label)
+        else:
+            role = "accent" if self._kind == "accent" else "secondary"
+            ratio = self.icon_label.devicePixelRatioF()
+            pixmap = icon(self._icon_name, role).pixmap(QSize(16, 16), ratio)
         self.icon_label.setPixmap(pixmap)
         self.icon_label.show()
+
+
+def attention_icon(name: str, size: int, label: QLabel) -> QPixmap:
+    """Icon *name* at *size* px in the "needs attention" amber, which no token names, for *label*."""
+    pixmap = icon(name, "text").pixmap(QSize(size, size), label.devicePixelRatioF())
+    # The copy keeps the ratio, and the painter works in its logical pixels.
+    pixmap = pixmap.copy()
+    painter = QPainter(pixmap)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(
+        QRectF(QPointF(0, 0), pixmap.deviceIndependentSize()), warning_color(label.palette())
+    )
+    painter.end()
+    return pixmap

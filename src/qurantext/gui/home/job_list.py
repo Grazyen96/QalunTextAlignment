@@ -1,8 +1,6 @@
 """The home window's list of every job it knows about.
 
-Each row is one project file: its name, what kind of job it is, how much of
-the Quran it covers, and where it stands (needs review, reviewed, rendered,
-changed since the last render, or damaged). "Remove from list" only hides a
+"Remove from list" only hides a
 job — see ``jobs/catalog.py`` — it never touches the file, so a mistaken
 removal costs nothing to undo (re-add the folder, or edit the prefs file).
 
@@ -25,7 +23,7 @@ for, and a card for each kind of job that asks the form for it
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
@@ -63,7 +61,8 @@ from qurantext.gui.i18n import t, tn
 from qurantext.gui.icons import icon, set_icon
 from qurantext.gui.prefs import Prefs
 from qurantext.gui.review.background import BackgroundJobs
-from qurantext.gui.widgets import Card, SectionHeader, StatusChip
+from qurantext.gui.surahs import stored_surah_names
+from qurantext.gui.widgets import Card, SectionHeader, StatusChip, attention_icon
 from qurantext.jobs.catalog import (
     CHANGED_SINCE_RENDER,
     DAMAGED,
@@ -81,20 +80,22 @@ __all__ = ["EmptyState", "JobListPanel"]
 _log = logging.getLogger(__name__)
 
 _STATUS_KEYS = {
-    NEEDS_REVIEW: "home.status.needs_review",
+    NEEDS_REVIEW: "home.status.ready_to_review",
     REVIEWED: "home.status.reviewed",
     RENDERED: "home.status.rendered",
     CHANGED_SINCE_RENDER: "home.status.changed_since_render",
     DAMAGED: "home.status.damaged",
 }
 _CHIP_FOR_STATUS = {
-    NEEDS_REVIEW: ("attention", "circle-alert"),
+    NEEDS_REVIEW: ("accent", "pencil"),
     CHANGED_SINCE_RENDER: ("attention", "circle-alert"),
     RENDERED: ("accent", "film"),
     REVIEWED: ("neutral", "circle-check"),
     DAMAGED: ("attention", "triangle-alert"),
 }
 _THUMB_PX = 48
+_THUMB_ICON_PX = 24
+_TILE_TINT = 0.14
 _WATCH_DEBOUNCE_MS = 500
 
 
@@ -128,15 +129,14 @@ class JobListPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.SP_12)
 
-        self.refresh_button = QPushButton(t("home.refresh"))
-        self.refresh_button.clicked.connect(self.refresh)
-        set_icon(self.refresh_button, "refresh-cw", size=16)
-        self.header = SectionHeader(t("home.jobs"), trailing=self.refresh_button)
+        self.header = SectionHeader(t("home.jobs"))
         self.title_label = self.header.label
         layout.addWidget(self.header)
 
         self.list = QListWidget()
+        self.list.setAccessibleName(t("home.jobs"))
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -155,7 +155,7 @@ class JobListPanel(QWidget):
         self.open_button = QPushButton(t("home.open"))
         self.reveal_button = QPushButton(t("home.show_in_folder"))
         self.remove_button = QPushButton(t("home.remove_from_list"))
-        set_icon(self.open_button, "folder-open", size=16)
+        set_icon(self.open_button, "pencil", size=16)
         set_icon(self.reveal_button, "folder", size=16)
         set_icon(self.remove_button, "x", size=16)
         for button in (self.open_button, self.reveal_button, self.remove_button):
@@ -256,7 +256,7 @@ class JobListPanel(QWidget):
             self.list.clear()
             self._running_item = None
             for entry in listing.entries:
-                self._add_entry(entry)
+                self._add_entry(entry, listing.surah_names)
             if kept is not None:
                 self._make_current(kept.project, select=kept_selected)
         self._show_running_row()
@@ -285,14 +285,14 @@ class JobListPanel(QWidget):
     def _on_read_done(self, generation: int) -> None:
         self._pending.pop(generation, None)
 
-    def _add_entry(self, entry: JobEntry) -> None:
+    def _add_entry(self, entry: JobEntry, surah_names: dict[int, str]) -> None:
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, entry)
         folder = str(entry.project.parent)
         item.setToolTip(folder)
         if entry.status == DAMAGED and entry.error:
             item.setStatusTip(entry.error)
-        row = _JobRow(entry)
+        row = _JobRow(entry, surah_names)
         row.setToolTip(folder)
         item.setSizeHint(row.sizeHint())
         self.list.addItem(item)
@@ -403,16 +403,24 @@ class JobListPanel(QWidget):
 
     def _on_context_menu(self, pos: QPoint) -> None:
         item = self.list.itemAt(pos)
-        if item is None:
-            return
-        entry = item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(entry, JobEntry):
-            return
+        entry = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         menu = QMenu(self)
-        reveal_action = menu.addAction(t("home.show_in_folder"))
-        remove_action = menu.addAction(t("home.remove_from_list"))
+        open_action = reveal_action = remove_action = None
+        if isinstance(entry, JobEntry):
+            open_action = menu.addAction(t("home.open"))
+            reveal_action = menu.addAction(t("home.show_in_folder"))
+            remove_action = menu.addAction(t("home.remove_from_list"))
+            menu.addSeparator()
+        refresh_action = menu.addAction(t("home.refresh"))
+        refresh_action.setShortcut("F5")
         chosen = menu.exec(self.list.mapToGlobal(pos))
-        if chosen is reveal_action:
+        if chosen is None:
+            return
+        if chosen is refresh_action:
+            self.refresh()
+        elif chosen is open_action:
+            self._on_activated(item)
+        elif chosen is reveal_action:
             self.reveal(entry.project)
         elif chosen is remove_action:
             self.remove_from_list(entry.project)
@@ -448,6 +456,7 @@ class _Listing:
     generation: int
     entries: tuple[JobEntry, ...] | None
     folders: tuple[Path, ...] | None = None
+    surah_names: dict[int, str] = field(default_factory=dict)
 
 
 class _Read(QObject):
@@ -504,17 +513,18 @@ def _read_jobs(
     except Exception as error:
         _log.warning("Could not read the job folders: %s", error, exc_info=True)
         return _Listing(generation, None, folders)
-    return _Listing(generation, tuple(entries), folders)
+    return _Listing(generation, tuple(entries), folders, stored_surah_names())
 
 
 _PALETTE_EVENTS = (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange)
 
 
 class _JobRow(QWidget):
-    """One job as a card: its picture, its name, a status chip, the detail line and the date."""
-
-    def __init__(self, entry: JobEntry, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, entry: JobEntry, surah_names: dict[int, str], parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
+        self._entry = entry
         row = QHBoxLayout(self)
         row.setContentsMargins(theme.SP_8, theme.SP_8, theme.SP_8, theme.SP_8)
         row.setSpacing(theme.SP_12)
@@ -522,13 +532,14 @@ class _JobRow(QWidget):
         self.thumb_label = QLabel()
         self.thumb_label.setFixedSize(_THUMB_PX, _THUMB_PX)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setPixmap(_thumbnail_pixmap(entry))
+        self.thumb_label.setPixmap(_thumbnail_pixmap(entry, self.thumb_label))
         row.addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignTop)
 
         text = QVBoxLayout()
         text.setSpacing(theme.SP_4)
-        self._name = entry.name
-        self.name_label = QLabel(entry.name)
+        title = _title(entry, surah_names)
+        self._name = title or entry.name
+        self.name_label = QLabel(self._name)
         self.name_label.setAlignment(_leading_edge(self))
         self.name_label.setToolTip(entry.name)
         bold_font = self.name_label.font()
@@ -543,7 +554,9 @@ class _JobRow(QWidget):
         chip_row.addWidget(self.chip)
         chip_row.addStretch(1)
         text.addLayout(chip_row)
-        self.detail_label = QLabel(_detail_text(entry))
+        self._mode_text = _mode_text(entry)
+        self._titled = title is not None
+        self.detail_label = QLabel(_detail_text(entry, titled=self._titled))
         self.detail_label.setAlignment(_leading_edge(self))
         self.detail_label.setFont(theme.font("secondary"))
         self.detail_label.setVisible(entry.status != DAMAGED)
@@ -575,6 +588,21 @@ class _JobRow(QWidget):
         metrics = self.name_label.fontMetrics()
         self.name_label.setText(metrics.elidedText(self._name, Qt.TextElideMode.ElideMiddle, width))
 
+    def _show_detail(self) -> None:
+        width = self.detail_label.contentsRect().width()
+        if not self._titled or width <= 0:
+            return
+        metrics = self.detail_label.fontMetrics()
+        whole = _detail_text(self._entry, titled=True)
+        if metrics.horizontalAdvance(whole) <= width:
+            self.detail_label.setText(whole)
+            return
+        room = width - metrics.horizontalAdvance(
+            t("home.row.detail", name="", mode=self._mode_text)
+        )
+        short = metrics.elidedText(self._entry.name, Qt.TextElideMode.ElideMiddle, max(0, room))
+        self.detail_label.setText(t("home.row.detail", name=short, mode=self._mode_text))
+
     def set_selected(self, selected: bool) -> None:
         """Whether the row sits on the selection highlight (see :meth:`_paint_labels`)."""
         if selected != self._selected:
@@ -584,8 +612,11 @@ class _JobRow(QWidget):
     def event(self, event: QEvent) -> bool:  # noqa: A003 - Qt override
         # Setting a label's palette sends PaletteChange to the label, not here.
         handled = super().event(event)
-        if event.type() in _PALETTE_EVENTS and (self._warning or self._selected):
-            self._paint_labels()
+        if event.type() in _PALETTE_EVENTS:
+            if self._entry.thumbnail is None:
+                self.thumb_label.setPixmap(_thumbnail_pixmap(self._entry, self.thumb_label))
+            if self._warning or self._selected:
+                self._paint_labels()
         return handled
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
@@ -594,6 +625,8 @@ class _JobRow(QWidget):
         # amber), after the row has painted. So paint again once it has.
         if watched is self.name_label and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self._show_name()
+        if watched is self.detail_label and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._show_detail()
         if event.type() == QEvent.Type.StyleChange and (self._warning or self._selected):
             self._paint_labels()
         return False
@@ -816,10 +849,8 @@ def _date_text(modified: float) -> str:
     return QLocale.c().toString(stamp.date(), "yyyy-MM-dd")
 
 
-def _thumbnail_pixmap(entry: JobEntry) -> QPixmap:
-    """The cached picture filling the tile; else a tile in the look's colour with the mode's icon.
-
-    The picture is the video's shape, portrait or landscape; it is scaled to
+def _thumbnail_pixmap(entry: JobEntry, label: QLabel) -> QPixmap:
+    """The picture is the video's shape, portrait or landscape; it is scaled to
     cover the square and its centre kept, where the card's text sits.
     """
     if entry.thumbnail is not None:
@@ -839,26 +870,40 @@ def _thumbnail_pixmap(entry: JobEntry) -> QPixmap:
             )
     tokens = theme.current_tokens()
     tile = QPixmap(_THUMB_PX, _THUMB_PX)
-    background = QColor(*entry.background) if entry.background else QColor(tokens.border)
-    tile.fill(background)
+    tile.fill(QColor(theme.mix(tokens.accent, tokens.panel, _TILE_TINT)))
     if entry.status == DAMAGED:
-        name = "triangle-alert"
+        glyph = attention_icon("triangle-alert", _THUMB_ICON_PX, label)
     else:
         name = "book-open" if entry.mode == "lecture" else "mic"
-    wants_light = background.lightness() < 128
-    role = "text" if wants_light == (tokens.name == "dark") else "on_accent"
-    glyph = icon(name, role).pixmap(QSize(24, 24))
+        glyph = icon(name, "accent").pixmap(QSize(_THUMB_ICON_PX, _THUMB_ICON_PX))
     painter = QPainter(tile)
-    painter.drawPixmap((_THUMB_PX - 24) // 2, (_THUMB_PX - 24) // 2, glyph)
+    offset = (_THUMB_PX - _THUMB_ICON_PX) // 2
+    painter.drawPixmap(offset, offset, glyph)
     painter.end()
     return tile
 
 
-def _detail_text(entry: JobEntry) -> str:
-    """Mode and scope (the status is the chip's); nothing for a damaged job, whose file says neither."""
+def _title(entry: JobEntry, surah_names: dict[int, str]) -> str | None:
+    span = entry.surah
+    if span is None or entry.status == DAMAGED:
+        return None
+    name = surah_names.get(span.num)
+    if not name:
+        return None
+    ayat = str(span.first) if span.first == span.last else f"{span.first}–{span.last}"
+    return t("home.surah_span", surah=name, ayat=ayat)
+
+
+def _mode_text(entry: JobEntry) -> str:
+    return t("home.mode.recitation") if entry.mode == "recitation" else t("home.mode.lecture")
+
+
+def _detail_text(entry: JobEntry, *, titled: bool) -> str:
     if entry.status == DAMAGED:
         return ""
-    mode_text = t("home.mode.recitation") if entry.mode == "recitation" else t("home.mode.lecture")
+    mode_text = _mode_text(entry)
+    if titled:
+        return t("home.row.detail", name=entry.name, mode=mode_text)
     scope = entry.ayah_range or tn("home.cards", entry.card_count)
     # One template, not a join: in Arabic each part is isolated, so a range
     # such as "25:7–11" keeps its order between the words around it.

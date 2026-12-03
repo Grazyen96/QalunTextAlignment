@@ -60,6 +60,8 @@ ICON_NAMES: tuple[str, ...] = (
     "maximize-2",
     "keyboard",
     "info",
+    "minus",
+    "plus",
 )
 
 

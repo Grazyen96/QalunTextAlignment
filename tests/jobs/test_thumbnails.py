@@ -97,13 +97,6 @@ def test_no_cache_dir_means_no_thumbnail(tmp_path) -> None:
     assert png is None
 
 
-def test_background_is_the_looks_frame_colour(tmp_path) -> None:
-    project = _project(tmp_path, style={"preset": "sand"})
-    from qurantext.core.looks import PRESETS
-
-    assert thumbnails.background_for(project) == PRESETS["sand"].frame_bg[:3]
-
-
 def test_the_renderer_gets_the_card_as_the_video_draws_it(tmp_path, monkeypatch) -> None:
     """The renderer reads the enriched fields only; a raw card drew an empty panel."""
     seen = []

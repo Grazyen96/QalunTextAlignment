@@ -14,7 +14,7 @@ from typing import Any
 
 from qurantext.config.paths import LECTURE_MATCHING_OUTPUT_DIR, RECITATION_MATCHING_OUTPUT_DIR
 from qurantext.jobs.project import Project, job_settings, load_project
-from qurantext.jobs.thumbnails import background_for, thumbnail_for
+from qurantext.jobs.thumbnails import thumbnail_for
 from qurantext.utils.progress import CancelToken
 
 __all__ = [
@@ -24,11 +24,13 @@ __all__ = [
     "RENDERED",
     "REVIEWED",
     "JobEntry",
+    "SurahSpan",
     "ayah_range",
     "default_job_dirs",
     "job_dirs_for",
     "job_status",
     "list_jobs",
+    "surah_span",
 ]
 
 NEEDS_REVIEW = "needs_review"
@@ -36,6 +38,15 @@ REVIEWED = "reviewed"
 RENDERED = "rendered"
 CHANGED_SINCE_RENDER = "changed_since_render"
 DAMAGED = "damaged"
+
+
+@dataclass(frozen=True, slots=True)
+class SurahSpan:
+    """The one surah every card of a job is in, and the lowest and highest ayah they show."""
+
+    num: int
+    first: int
+    last: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,18 +64,11 @@ class JobEntry:
     modified: float
     card_count: int = 0
     ayah_range: str | None = None
+    #: None when the cards span several surahs or name none.
+    surah: SurahSpan | None = None
     error: str | None = None
     #: The cached picture of the first card, when one could be made.
     thumbnail: Path | None = None
-    #: The look's frame colour, for the tile drawn without a picture.
-    background: tuple[int, int, int] | None = None
-
-
-def _background(project: Project) -> tuple[int, int, int] | None:
-    try:
-        return background_for(project)
-    except Exception:
-        return None
 
 
 def job_status(project: Project) -> str:
@@ -113,6 +117,20 @@ def ayah_range(cards: list[dict[str, Any]]) -> str | None:
     if s1 != s2:
         return f"{s1}:{a1}–{s2}:{a2}"
     return f"{s1}:{a1}" if a1 == a2 else f"{s1}:{a1}–{a2}"
+
+
+def surah_span(cards: list[dict[str, Any]]) -> SurahSpan | None:
+    """The surah every card names and the ayat they reach, or None when they name several or none.
+
+    The lowest and highest ayah, not the first and last card's: a lecture quotes in any order.
+    """
+    ayat = [c for c in cards if c.get("kind") != "preamble" and c.get("surah_num") is not None]
+    surahs = {int(c["surah_num"]) for c in ayat}
+    if len(surahs) != 1:
+        return None
+    first = min(int(c["from_ayah"]) for c in ayat)
+    last = max(int(c["to_ayah"]) for c in ayat)
+    return SurahSpan(surahs.pop(), first, last)
 
 
 def default_job_dirs() -> list[Path]:
@@ -168,6 +186,7 @@ def _entry_for(path: Path, *, thumbnail_cache: Path | None = None) -> JobEntry |
     try:
         status = job_status(project)
         range_str = ayah_range(project.cards)
+        span = surah_span(project.cards)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         return JobEntry(
             project=path,
@@ -186,8 +205,8 @@ def _entry_for(path: Path, *, thumbnail_cache: Path | None = None) -> JobEntry |
         modified=modified,
         card_count=len(project.cards),
         ayah_range=range_str,
+        surah=span,
         thumbnail=thumbnail_for(project, thumbnail_cache),
-        background=_background(project),
     )
 
 

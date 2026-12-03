@@ -43,9 +43,9 @@ def _indicator_left(box) -> tuple[int, int]:
     return rect.left(), rect.center().y()
 
 
-def _column_has(widget, x: int, y: int, target: QColor, slack: int = 28) -> bool:
+def _column_has(widget, x: int, y: int, target: QColor, slack: int = 28, width: int = 6) -> bool:
     image = widget.grab().toImage()
-    return any(_near(image.pixelColor(x + dx, y), target, slack) for dx in range(3))
+    return any(_near(image.pixelColor(x + dx, y), target, slack) for dx in range(width))
 
 
 def _application_style(app) -> QStyle:
@@ -94,7 +94,9 @@ def test_a_disabled_checkbox_keeps_its_outline(qt_app) -> None:
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
-def test_an_unfocused_field_has_the_border_frame_and_a_focused_one_the_accent(qt_app, mode) -> None:
+def test_an_unfocused_field_has_the_control_frame_and_a_focused_one_the_accent(
+    qt_app, mode
+) -> None:
     tokens = theme.apply_theme(qt_app, mode)
     window = QWidget()
     column = QVBoxLayout(window)
@@ -105,10 +107,13 @@ def test_an_unfocused_field_has_the_border_frame_and_a_focused_one_the_accent(qt
     other.setFocus(Qt.FocusReason.TabFocusReason)
     qt_app.processEvents()
     y = field.height() // 2
-    assert _column_has(field, 0, y, QColor(tokens.border)), mode
+    assert _column_has(field, 0, y, QColor(tokens.control), slack=8, width=1), mode
     field.setFocus(Qt.FocusReason.TabFocusReason)
     qt_app.processEvents()
-    assert _column_has(field, 0, y, QColor(tokens.accent)), mode
+    assert _column_has(field, 0, y, QColor(tokens.accent), width=3), mode
+    other.setEnabled(False)
+    qt_app.processEvents()
+    assert _column_has(other, 0, y, QColor(tokens.border), slack=8, width=1), "disabled: lighter"
     window.close()
 
 
@@ -147,7 +152,7 @@ def test_a_keyboard_focused_checkbox_keeps_fusions_highlight_on_its_indicator(qt
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
-def test_a_combo_focused_by_a_click_keeps_the_border_frame(qt_app, mode) -> None:
+def test_a_combo_focused_by_a_click_keeps_the_control_frame(qt_app, mode) -> None:
     """Fusion frames a combo in its highlight only for keyboard focus, so the proxy frames a clicked one."""
     tokens = theme.apply_theme(qt_app, mode)
     window = QWidget()
@@ -162,5 +167,61 @@ def test_a_combo_focused_by_a_click_keeps_the_border_frame(qt_app, mode) -> None
     qt_app.processEvents()
     assert combo.hasFocus()
     edge = combo.grab().toImage().pixelColor(0, combo.height() // 2)
-    assert _near(edge, QColor(tokens.border), slack=8), (mode, edge.name())
+    assert _near(edge, QColor(tokens.control), slack=8), (mode, edge.name())
+    window.close()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("kind", [QCheckBox, QRadioButton])
+def test_keyboard_focus_rings_an_indicator_outside_its_box(qt_app, mode, kind) -> None:
+    tokens = theme.apply_theme(qt_app, mode)
+    window = QWidget()
+    column = QVBoxLayout(window)
+    other, box = QLineEdit(), kind("x")
+    column.addWidget(other)
+    column.addWidget(box)
+    window.show()
+    window.activateWindow()
+    other.setFocus(Qt.FocusReason.MouseFocusReason)
+    qt_app.processEvents()
+    x, y = _indicator_left(box)
+    accent = QColor(tokens.accent)
+    assert not _column_has(box, x, y, accent, slack=40, width=2), "no ring without focus"
+    box.setFocus(Qt.FocusReason.MouseFocusReason)
+    qt_app.processEvents()
+    assert not _column_has(box, x, y, accent, slack=40, width=2), "no ring for a click"
+    other.setFocus(Qt.FocusReason.MouseFocusReason)
+    QTest.keyClick(other, Qt.Key.Key_Tab)
+    qt_app.processEvents()
+    assert box.hasFocus()
+    assert _column_has(box, x, y, accent, slack=40, width=2), "the ring, outside the box"
+    window.close()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("kind", [QCheckBox, QRadioButton])
+def test_the_ring_follows_focus_given_by_tab_order_not_only_a_key_press(qt_app, mode, kind) -> None:
+    """Qt marks the window for keyboard focus only when a key goes through the
+    application, so the ring keys off the focus marker instead.
+    """
+    tokens = theme.apply_theme(qt_app, mode)
+    window = QWidget()
+    column = QVBoxLayout(window)
+    other, box = QLineEdit(), kind("x")
+    column.addWidget(other)
+    column.addWidget(box)
+    window.show()
+    window.activateWindow()
+    other.setFocus(Qt.FocusReason.MouseFocusReason)
+    qt_app.processEvents()
+    x, y = _indicator_left(box)
+    accent = QColor(tokens.accent)
+    box.setFocus(Qt.FocusReason.TabFocusReason)
+    qt_app.processEvents()
+    assert box.hasFocus()
+    assert _column_has(box, x, y, accent, slack=40, width=2), "the ring on Tab focus"
+    other.setFocus(Qt.FocusReason.MouseFocusReason)
+    box.setFocus(Qt.FocusReason.MouseFocusReason)
+    qt_app.processEvents()
+    assert not _column_has(box, x, y, accent, slack=40, width=2), "no ring for a click"
     window.close()
